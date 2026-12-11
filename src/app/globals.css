@@ -1,0 +1,35 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+html { color-scheme: dark; }
+body {
+  @apply bg-ink-950 text-slate-100 antialiased;
+  font-family: var(--font-sans);
+  background-image:
+    radial-gradient(900px 500px at 12% -10%, rgba(124, 92, 255, 0.16), transparent 60%),
+    radial-gradient(800px 500px at 100% 0%, rgba(46, 230, 166, 0.10), transparent 55%);
+  background-attachment: fixed;
+}
+
+::selection { background: rgba(124, 92, 255, 0.45); }
+
+@layer components {
+  .card { @apply rounded-2xl border border-white/10 bg-ink-800/70 backdrop-blur; }
+  .btn { @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition active:scale-[.98] disabled:cursor-not-allowed disabled:opacity-50; }
+  .btn-primary { @apply btn bg-drop text-white shadow-lg shadow-drop/30 hover:bg-drop-400; }
+  .btn-mint { @apply btn bg-mint text-ink-950 shadow-lg shadow-mint/20 hover:bg-mint-400; }
+  .btn-ghost { @apply btn border border-white/10 bg-white/5 text-slate-200 hover:bg-white/10; }
+  .input { @apply w-full rounded-xl border border-white/10 bg-ink-900 px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 outline-none transition focus:border-drop-400 focus:ring-2 focus:ring-drop/30; }
+  .label { @apply mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-400; }
+  .chip { @apply inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:bg-white/10; }
+  .chip-active { @apply border-drop/60 bg-drop/20 text-white; }
+}
+
+.scroll-thin::-webkit-scrollbar { width: 8px; height: 8px; }
+.scroll-thin::-webkit-scrollbar-thumb { background: rgba(255,255,255,.12); border-radius: 8px; }
+.tabular { font-variant-numeric: tabular-nums; }

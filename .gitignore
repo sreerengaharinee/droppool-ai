@@ -1,0 +1,21 @@
+# dependencies
+node_modules
+
+# Next.js build output
+.next
+out
+next-env.d.ts
+*.tsbuildinfo
+
+# environment (keep .env.example tracked)
+.env
+.env.local
+.env.*.local
+
+# local SQLite databases
+*.db
+*.db-journal
+
+# logs / OS
+npm-debug.log*
+.DS_Store

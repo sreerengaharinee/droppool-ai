@@ -1,0 +1,81 @@
+// DropPool — local SQLite schema. No cloud services required.
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// A temporary, ephemeral food-pooling "room".
+// status: OPEN (30m join+buy window) -> DELIVERING (30m express delivery) -> DISSOLVED (archived, hidden from lobby)
+model Pool {
+  id                  String    @id @default(cuid())
+  code                String    @unique // 6-character room code
+  restaurant          String
+  cuisine             String
+  emoji               String    @default("🍽️")
+  accent              String    @default("#7c5cff")
+  blurb               String    @default("")
+  pickupSpot          String
+  status              String    @default("OPEN")
+  maxMembers          Int       @default(10)
+
+  // Fee model (all money is stored in integer cents)
+  soloDeliveryFee     Int       // what a lone student pays in delivery fee
+  soloServiceRateBp   Int       // solo service fee, basis points of subtotal (1500 = 15%)
+  soloSmallOrderFee   Int       // solo small-order surcharge
+  smallOrderThreshold Int       // surcharge applies under this subtotal
+  groupDeliveryFee    Int       // ONE delivery fee for the whole pool, split across members
+  pooledServiceRateBp Int       // pooled service fee, basis points of subtotal
+
+  createdAt           DateTime  @default(now())
+  joinDeadline        DateTime
+  deliveryStartedAt   DateTime?
+  deliveryEta         DateTime?
+  pickupCode          String?
+  dissolvedAt         DateTime?
+
+  menu                MenuItem[]
+  members             Member[]
+
+  @@index([status])
+}
+
+model MenuItem {
+  id          String   @id @default(cuid())
+  poolId      String
+  pool        Pool     @relation(fields: [poolId], references: [id], onDelete: Cascade)
+  name        String
+  description String   @default("")
+  priceCents  Int
+  spice       Int      @default(0) // 0-3
+  tags        String   @default("") // comma separated: "noodles,spicy,lamb"
+  members     Member[]
+
+  @@index([poolId])
+}
+
+model Member {
+  id         String   @id @default(cuid())
+  poolId     String
+  pool       Pool     @relation(fields: [poolId], references: [id], onDelete: Cascade)
+  menuItemId String
+  menuItem   MenuItem @relation(fields: [menuItemId], references: [id])
+  name       String
+  nameKey    String   // lowercase name, one seat per name per pool
+  tipCents   Int      // micro-tip: 100, 150 or 200
+  viaAgent   Boolean  @default(false) // joined through a connected AI assistant
+  joinedAt   DateTime @default(now())
+
+  @@unique([poolId, nameKey])
+  @@index([poolId])
+}
+
+// Single-row table holding "earlier today" campus totals so the header pill looks alive.
+model CampusStat {
+  id             Int @id @default(1)
+  baseSavedCents Int @default(0)
+  baseTipCents   Int @default(0)
+}
