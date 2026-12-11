@@ -3,8 +3,8 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { Bot, Check, CheckCircle2, Clock, Copy, Loader2, MapPin, Plug, Send, Sparkles, Terminal, X, Zap } from "lucide-react";
-import { api, fmtClock, NAME_KEY, pingRefresh, store } from "@/lib/client";
-import { MICRO_TIPS, money } from "@/lib/pricing";
+import { api, fmtClock, NAME_KEY, pingRefresh, store, useMe } from "@/lib/client";
+import { DEFAULT_TIP_PCT, TIP_PRESETS, money, tipFor } from "@/lib/pricing";
 import type { ConciergeResult } from "@/lib/concierge";
 
 const EXAMPLES = [
@@ -24,6 +24,7 @@ function Rich({ text }: { text: string }) {
 
 export default function AIDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
   const router = useRouter();
+  const { me } = useMe();
   const [manifest, setManifest] = useState<string>("");
   const [claudeCode, setClaudeCode] = useState<string>("");
   const [copied, setCopied] = useState<"json" | "cmd" | null>(null);
@@ -34,9 +35,9 @@ export default function AIDrawer({ open, onClose }: { open: boolean; onClose: ()
   const [result, setResult] = useState<ConciergeResult | null>(null);
   const [shownSteps, setShownSteps] = useState(0);
   const [name, setName] = useState("");
-  const [tip, setTip] = useState<number>(150);
+  const [tipPct, setTipPct] = useState<number>(DEFAULT_TIP_PCT);
   const [joining, setJoining] = useState(false);
-  const [joined, setJoined] = useState<{ poolId: string; fees: number; saved: number; item: string } | null>(null);
+  const [joined, setJoined] = useState<{ poolId: string; fees: number; saved: number; taxSaved: number; item: string } | null>(null);
   const [joinErr, setJoinErr] = useState("");
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
 
@@ -74,7 +75,7 @@ export default function AIDrawer({ open, onClose }: { open: boolean; onClose: ()
     try {
       const res = await api<ConciergeResult>("/api/ai-agent", { json: { message } });
       setResult(res);
-      setTip(res.recommendation?.tipCents ?? 150);
+      setTipPct(DEFAULT_TIP_PCT);
       // Reveal the agent's "thinking" one step at a time so the scan is visible on stage.
       res.steps.forEach((_, i) => {
         timers.current.push(setTimeout(() => setShownSteps(i + 1), 350 * (i + 1)));
@@ -91,18 +92,18 @@ export default function AIDrawer({ open, onClose }: { open: boolean; onClose: ()
 
   const autoJoin = async () => {
     if (!rec) return;
-    const n = name.trim();
+    const n = (me?.name ?? name).trim();
     if (n.length < 2) return setJoinErr("Add your name so the pool knows who you are.");
     setJoining(true);
     setJoinErr("");
     try {
-      const res = await api<{ member: { id: string; pooledFeesCents: number; savedCents: number; itemName: string } }>(`/api/pools/${rec.poolId}/join`, {
-        json: { name: n, menuItemId: rec.itemId, tipCents: tip, viaAgent: true },
+      const res = await api<{ member: { id: string; feesCents: number; savedCents: number; taxSavedCents: number; itemName: string } }>(`/api/pools/${rec.poolId}/join`, {
+        json: { ...(me ? {} : { name: n }), menuItemId: rec.itemId, tipPercent: tipPct, viaAgent: true },
       });
       store.set(NAME_KEY, n);
       // Remember which seat is ours so the pool room shows "You".
       store.set(`droppool:me:${rec.poolId}`, res.member.id);
-      setJoined({ poolId: rec.poolId, fees: res.member.pooledFeesCents, saved: res.member.savedCents, item: res.member.itemName });
+      setJoined({ poolId: rec.poolId, fees: res.member.feesCents, saved: res.member.savedCents, taxSaved: res.member.taxSavedCents, item: res.member.itemName });
       pingRefresh();
     } catch (e) {
       setJoinErr(e instanceof Error ? e.message : "Couldn't join");
@@ -191,8 +192,8 @@ export default function AIDrawer({ open, onClose }: { open: boolean; onClose: ()
                           </div>
                         </div>
                         <div className="grid grid-cols-3 divide-x divide-white/10 text-center text-xs">
-                          <div className="p-3"><div className="tabular text-base font-black text-mint">{money(rec.yourFeesCents)}</div><div className="text-slate-400">fees (vs {money(rec.soloFeesCents)})</div></div>
-                          <div className="p-3"><div className="tabular text-base font-black text-white">{money(rec.estTotalCents)}</div><div className="text-slate-400">all-in est.</div></div>
+                          <div className="p-3"><div className="tabular text-base font-black text-mint">{money(rec.yourFeesCents)}</div><div className="text-slate-400">fees + fee tax (vs {money(rec.soloFeesCents)})</div></div>
+                          <div className="p-3"><div className="tabular text-base font-black text-white">{money(rec.estTotalCents - rec.tipCents + tipFor(rec.itemCents, tipPct))}</div><div className="text-slate-400">all-in est.</div></div>
                           <div className="p-3"><div className="tabular flex items-center justify-center gap-1 text-base font-black text-sun"><Clock size={13} />{fmtClock(rec.secondsLeft)}</div><div className="text-slate-400">to join</div></div>
                         </div>
                         <div className="flex flex-wrap gap-1.5 border-t border-white/10 px-4 py-2.5">
@@ -204,7 +205,7 @@ export default function AIDrawer({ open, onClose }: { open: boolean; onClose: ()
                           <div className="space-y-3 border-t border-white/10 p-4">
                             <div className="flex items-start gap-3 text-sm text-slate-200">
                               <CheckCircle2 className="mt-0.5 shrink-0 text-mint" size={20} />
-                              <div><b className="text-white">You&apos;re in!</b> {joined.item} is reserved. Your fees: <b className="text-mint">{money(joined.fees)}</b> — you saved {money(joined.saved)} vs ordering solo.</div>
+                              <div><b className="text-white">You&apos;re in!</b> {joined.item} is reserved. Your fees: <b className="text-mint">{money(joined.fees)}</b> — you saved {money(joined.saved)} vs ordering solo{joined.taxSaved > 0 ? <>, including <b className="text-mint">{money(joined.taxSaved)}</b> in tax</> : null}.</div>
                             </div>
                             <button className="btn-mint w-full" onClick={() => { onClose(); router.push(`/pool/${joined.poolId}`); }}>Open the pool room</button>
                           </div>
@@ -212,15 +213,19 @@ export default function AIDrawer({ open, onClose }: { open: boolean; onClose: ()
                           <div className="space-y-3 border-t border-white/10 p-4">
                             <div className="grid grid-cols-[1fr_auto] gap-3">
                               <div>
-                                <label className="label">Your name</label>
-                                <input value={name} onChange={(e) => setName(e.target.value)} maxLength={24} placeholder="e.g. Sam" className="input" />
+                                <label className="label">{me ? "Ordering as" : "Your name"}</label>
+                                {me ? (
+                                  <div className="input flex items-center text-sm font-semibold text-white">{me.name}</div>
+                                ) : (
+                                  <input value={name} onChange={(e) => setName(e.target.value)} maxLength={24} placeholder="e.g. Sam Rivera" className="input" />
+                                )}
                               </div>
                               <div>
-                                <label className="label">Rider tip</label>
+                                <label className="label">Rider tip (optional)</label>
                                 <div className="flex gap-1">
-                                  {MICRO_TIPS.map((t) => (
-                                    <button key={t} type="button" onClick={() => setTip(t)} className={`rounded-lg border px-2.5 py-2.5 text-xs font-bold transition ${tip === t ? "border-mint bg-mint/20 text-mint" : "border-white/10 bg-ink-900 text-slate-300 hover:border-white/30"}`}>
-                                      ${(t / 100).toFixed(t % 100 ? 2 : 0)}
+                                  {TIP_PRESETS.map((t) => (
+                                    <button key={t} type="button" onClick={() => setTipPct(t)} className={`rounded-lg border px-2.5 py-2.5 text-xs font-bold transition ${tipPct === t ? "border-mint bg-mint/20 text-mint" : "border-white/10 bg-ink-900 text-slate-300 hover:border-white/30"}`}>
+                                      {t === 0 ? "None" : `${t}%`}
                                     </button>
                                   ))}
                                 </div>

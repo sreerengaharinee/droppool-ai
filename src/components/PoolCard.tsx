@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowRight, HandCoins, MapPin, Truck, Users } from "lucide-react";
+import { ArrowRight, Landmark, MapPin, Truck, Users } from "lucide-react";
 import type { PoolState } from "@/lib/types";
 import { money } from "@/lib/pricing";
 import CountdownBadge from "./Countdown";
@@ -56,7 +56,7 @@ export default function PoolCard({ pool, index = 0 }: { pool: PoolState; index?:
 
         <div className="rounded-xl bg-white/[0.04] px-3.5 py-3">
           <div className="flex items-baseline justify-between gap-2">
-            <span className="text-xs font-medium text-slate-400">Your Est. Fees</span>
+            <span className="text-xs font-medium text-slate-400">Your fees + tax on fees</span>
             <span className="tabular text-sm">
               <span className="text-lg font-black text-mint">{money(pool.estimate.yourFeesCents)}</span>
               <span className="ml-1.5 text-slate-500">(vs <span className="line-through decoration-rose-400/70">{money(pool.estimate.soloFeesCents)}</span> solo)</span>
@@ -66,9 +66,11 @@ export default function PoolCard({ pool, index = 0 }: { pool: PoolState; index?:
 
         <div className="flex items-center justify-between rounded-xl border border-mint/30 bg-mint/10 px-3.5 py-2.5">
           <span className="flex items-center gap-2 text-xs font-semibold text-mint">
-            <HandCoins size={15} /> Pooled Rider Tip
+            <Landmark size={15} /> You save <span className="tabular text-sm font-black">{money(pool.estimate.savedCents)}</span>
           </span>
-          <span className="tabular text-base font-black text-mint">{money(pool.totals.riderTipCents)}</span>
+          <span className="tabular text-xs font-semibold text-slate-300">
+            incl. <b className="text-mint">{money(pool.estimate.taxSavedCents)}</b> tax
+          </span>
         </div>
 
         <Link

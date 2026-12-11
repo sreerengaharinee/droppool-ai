@@ -21,7 +21,7 @@ export const TOOLS = [
   },
   {
     name: "get_pool",
-    description: "Get the full live state of one pool: menu, joined students, itemized cart, split fees, savings and pooled rider tip. Accepts a pool id or 6-character room code.",
+    description: "Get the full live state of one pool: menu, joined students, itemized cart, split fees, sales tax, and how much each student saves on fees and on the tax charged on those fees. Accepts a pool id or 6-character room code.",
     inputSchema: { type: "object", properties: { poolId: { type: "string", description: "Pool id or room code" } }, required: ["poolId"] },
     http: { method: "GET", path: "/api/pools/{poolId}" },
   },
@@ -33,7 +33,7 @@ export const TOOLS = [
   },
   {
     name: "join_pool",
-    description: "Join an OPEN pool: reserves a dish and a $1 / $1.50 / $2 rider micro-tip and recalculates everyone's split fees. Only call after the student confirms the dish, pool and tip.",
+    description: "Join an OPEN pool: reserves a dish (rider tip is optional, 15% by default) and recalculates everyone's split fees and tax. Only call after the student confirms the dish, pool and tip.",
     inputSchema: {
       type: "object",
       properties: {
@@ -41,7 +41,7 @@ export const TOOLS = [
         name: { type: "string", description: "Student's display name" },
         menuItemId: { type: "string" },
         itemName: { type: "string", description: "Alternative to menuItemId" },
-        tip: { type: "number", enum: [1, 1.5, 2], description: "Rider micro-tip in dollars" },
+        tipPercent: { type: "number", enum: [0, 10, 15, 20], description: "Optional rider tip as a percent of the food total (default 15)" },
       },
       required: ["poolId", "name"],
     },
@@ -49,7 +49,7 @@ export const TOOLS = [
   },
   {
     name: "campus_stats",
-    description: "Live campus totals: money saved by pooling and total pooled rider tips today.",
+    description: "Campus totals for the last 7 days: money saved by pooling (fees plus the tax charged on fees), the tax portion, active pools and students.",
     inputSchema: { type: "object", properties: {} },
     http: { method: "GET", path: "/api/stats" },
   },
@@ -62,7 +62,7 @@ export function buildManifest(origin: string) {
     display_name: "DropPool — Campus Food Pooling",
     version: "1.0.0",
     description:
-      "Discover and join 30-minute food pools that deliver to one campus pickup pin. Pooled orders slash fees and each student tips only $1–$2, giving the rider $8–$12.",
+      "Discover and join 30-minute food pools that deliver to one campus pickup pin. One shared delivery fee replaces many, so students pay less in fees and less sales tax on those fees. Sales tax on the food itself is unchanged.",
     transport: { type: "streamable-http", url: `${origin}/api/mcp` },
     auth: { type: "none", note: "Local demo build — no credentials required." },
     capabilities: { tools: { listChanged: false } },
@@ -82,7 +82,8 @@ export function buildManifest(origin: string) {
     },
     pickup_spots: PICKUP_SPOTS.map((s) => s.name),
     fee_model: {
-      rider_micro_tips_usd: [1, 1.5, 2],
+      rider_tip_percent_options: [0, 10, 15, 20],
+      tax: "Sales tax applies to food and (where taxable) to delivery/service fees. Pooling reduces the fees, and therefore the tax charged on them; it does not change tax on the food.",
       join_window_minutes: 30,
       delivery_window_minutes: 30,
       lifecycle: ["OPEN", "DELIVERING", "DISSOLVED"],
@@ -104,9 +105,10 @@ function slim(p: PoolState) {
     status: p.status,
     minutesLeft: Math.ceil(p.secondsLeft / 60),
     studentsIn: p.memberCount,
-    riderTip: money(p.totals.riderTipCents),
-    yourEstFeesIfYouJoin: money(p.estimate.yourFeesCents),
-    soloFees: money(p.estimate.soloFeesCents),
+    savedOnFeesAndTax: money(p.totals.savedCents),
+    taxSaved: money(p.totals.taxSavedCents),
+    yourEstFeesAndFeeTaxIfYouJoin: money(p.estimate.yourFeesCents),
+    soloFeesAndFeeTax: money(p.estimate.soloFeesCents),
     menu: p.menu.map((i) => ({ menuItemId: i.id, name: i.name, price: money(i.priceCents), spice: i.spice })),
   };
 }
@@ -126,13 +128,13 @@ async function callTool(name: string, args: Record<string, unknown>) {
         name: String(args.name ?? ""),
         menuItemId: args.menuItemId as string | undefined,
         itemName: args.itemName as string | undefined,
-        tip: args.tip as number | undefined,
+        tipPercent: args.tipPercent as number | undefined,
         viaAgent: true,
       });
       return text({
         joined: true,
         pool: slim(pool),
-        you: { name: member.name, dish: member.itemName, fees: money(member.pooledFeesCents), soloFees: money(member.soloFeesCents), saved: money(member.savedCents), tip: money(member.tipCents), total: money(member.totalCents) },
+        you: { name: member.name, dish: member.itemName, fees: money(member.feesCents), tax: money(member.foodTaxCents + member.feeTaxCents), soloFees: money(member.soloFeesCents), saved: money(member.savedCents), taxSaved: money(member.taxSavedCents), tip: money(member.tipCents), total: money(member.totalCents) },
         roomUrl: `/pool/${pool.id}`,
       });
     }

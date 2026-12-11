@@ -83,7 +83,7 @@ export default function StartPoolModal({ open, onClose }: { open: boolean; onClo
         </div>
 
         <p className="mt-5 rounded-xl bg-white/[0.04] p-3 text-xs text-slate-400">
-          {chosen.emoji} <b className="text-slate-200">{chosen.restaurant}</b>: one pooled delivery fee of {money(chosen.fees.groupDeliveryFee)} is split across everyone who joins (solo would be {money(chosen.fees.soloDeliveryFee)} + service fees each).
+          {chosen.emoji} <b className="text-slate-200">{chosen.restaurant}</b>: one pooled delivery fee of {money(chosen.fees.groupDeliveryFee)} is split across everyone who joins (solo would be {money(chosen.fees.soloDeliveryFee)} + service fees each). Fewer fees also means less sales tax charged on them ({(chosen.fees.taxRateBp / 100).toFixed(3).replace(/0+$/, "")}% here).
         </p>
 
         {err && <p className="mt-3 text-sm text-rose-300">{err}</p>}

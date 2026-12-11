@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { UserDTO } from "./types";
 
 export async function api<T>(url: string, init?: RequestInit & { json?: unknown }): Promise<T> {
   const res = await fetch(url, {
@@ -59,7 +60,34 @@ export const store = {
   },
 };
 
+export const SESSION_EVENT = "droppool:session";
+export const pingSession = () => window.dispatchEvent(new Event(SESSION_EVENT));
+
+/** The signed-in student (null = guest). Re-reads whenever someone signs in or out. */
+export function useMe(): { me: UserDTO | null; ready: boolean } {
+  const [state, setState] = useState<{ me: UserDTO | null; ready: boolean }>({ me: null, ready: false });
+  useEffect(() => {
+    let alive = true;
+    const load = async () => {
+      try {
+        const r = await api<{ user: UserDTO | null }>("/api/session");
+        if (alive) setState({ me: r.user, ready: true });
+      } catch {
+        if (alive) setState((s) => ({ ...s, ready: true }));
+      }
+    };
+    void load();
+    window.addEventListener(SESSION_EVENT, load);
+    return () => {
+      alive = false;
+      window.removeEventListener(SESSION_EVENT, load);
+    };
+  }, []);
+  return state;
+}
+
 export const NAME_KEY = "droppool:name";
+export const AUTO_SIGNIN_KEY = "droppool:autosignin";
 export const meKey = (poolId: string) => `droppool:me:${poolId}`;
 
 /** Re-run `fn` on an interval, on mount, when `deps` change, and whenever the app asks for a refresh. Always calls the latest `fn`. */

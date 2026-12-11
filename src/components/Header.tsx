@@ -7,6 +7,7 @@ import { Bot, DoorOpen, Plus, TrendingUp } from "lucide-react";
 import { api, usePolling } from "@/lib/client";
 import type { CampusStats } from "@/lib/types";
 import AIDrawer from "./AIDrawer";
+import AccountMenu from "./AccountMenu";
 import StartPoolModal from "./StartPoolModal";
 
 function useCountUp(target: number): number {
@@ -47,7 +48,7 @@ export default function Header() {
   }, 6000);
 
   const saved = useCountUp(stats ? Math.round(stats.savedCents / 100) : 0);
-  const tips = useCountUp(stats ? Math.round(stats.riderTipCents / 100) : 0);
+  const taxSaved = useCountUp(stats ? Math.round(stats.taxSavedCents / 100) : 0);
 
   const joinByCode = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -78,9 +79,9 @@ export default function Header() {
 
           <div className="order-last flex w-full items-center justify-center gap-2 rounded-full border border-white/10 bg-white/5 px-4 py-1.5 text-xs font-semibold text-slate-200 sm:order-none sm:w-auto" aria-live="polite">
             <TrendingUp size={14} className="text-mint" />
-            <span className="tabular"><b className="text-mint">${saved}</b> Saved Today</span>
+            <span className="tabular"><b className="text-mint">${saved}</b> Saved on Fees &amp; Tax This Week</span>
             <span className="text-slate-600">•</span>
-            <span className="tabular"><b className="text-sun">${tips}</b> Pooled for Riders</span>
+            <span className="tabular"><b className="text-sun">${taxSaved}</b> of it Tax</span>
           </div>
 
           <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -106,6 +107,8 @@ export default function Header() {
               <span className="sm:hidden">AI</span>
               <span className="hidden rounded-md bg-white/20 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide lg:inline">MCP Ready</span>
             </button>
+
+            <AccountMenu />
           </div>
 
           {/* Mobile room-code input */}

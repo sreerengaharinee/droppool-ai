@@ -4,7 +4,7 @@ import Header from "@/components/Header";
 
 export const metadata: Metadata = {
   title: "DropPool — Campus food pools that dissolve after dinner",
-  description: "Join a 30-minute food pool, pick up at one campus pin, and tip your rider just $1–$2. AI-connected via MCP.",
+  description: "Join a 30-minute food pool, pick up at one campus pin, and split one delivery fee — so you pay less in fees and less tax on them. AI-connected via MCP.",
 };
 
 export const viewport: Viewport = { themeColor: "#07080d", width: "device-width", initialScale: 1 };

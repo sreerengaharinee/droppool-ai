@@ -1,6 +1,6 @@
 import { listActivePools } from "./pools";
 import { PICKUP_SPOTS } from "./catalog";
-import { DEFAULT_TIP, money, newJoinerShare } from "./pricing";
+import { DEFAULT_TIP_PCT, estimateJoin, money, tipFor } from "./pricing";
 import type { PoolState } from "./types";
 
 export interface Recommendation {
@@ -16,11 +16,12 @@ export interface Recommendation {
   itemName: string;
   itemCents: number;
   spice: number;
-  tipCents: number;
-  yourFeesCents: number;
-  soloFeesCents: number;
-  savedCents: number;
-  estTotalCents: number; // dish + pooled fees + tip
+  tipCents: number; // default rider tip (15% of the dish)
+  yourFeesCents: number; // pooled fees + tax on fees
+  soloFeesCents: number; // solo fees + tax on fees
+  savedCents: number; // fees + tax on fees saved
+  taxSavedCents: number; // the tax-on-fees part of savedCents
+  estTotalCents: number; // dish + sales tax + pooled fees + default tip
   score: number;
   reasons: string[];
   matched: boolean; // dish/pool actually matches the craving keywords
@@ -115,12 +116,8 @@ export function parseIntent(raw: string): Intent {
 
 function toRec(pool: PoolState, itemId: string, score: number, reasons: string[]): Recommendation {
   const item = pool.menu.find((i) => i.id === itemId)!;
-  const share = newJoinerShare(pool.fees.groupDeliveryFee, pool.memberCount);
-  const pooled = share + Math.round((item.priceCents * pool.fees.pooledServiceRateBp) / 10000);
-  const solo =
-    pool.fees.soloDeliveryFee +
-    Math.round((item.priceCents * pool.fees.soloServiceRateBp) / 10000) +
-    (item.priceCents < pool.fees.smallOrderThreshold ? pool.fees.soloSmallOrderFee : 0);
+  const est = estimateJoin(pool.fees, item.priceCents, pool.memberCount);
+  const tipCents = tipFor(item.priceCents, DEFAULT_TIP_PCT);
   return {
     poolId: pool.id,
     code: pool.code,
@@ -134,11 +131,12 @@ function toRec(pool: PoolState, itemId: string, score: number, reasons: string[]
     itemName: item.name,
     itemCents: item.priceCents,
     spice: item.spice,
-    tipCents: DEFAULT_TIP,
-    yourFeesCents: pooled,
-    soloFeesCents: solo,
-    savedCents: Math.max(0, solo - pooled),
-    estTotalCents: item.priceCents + pooled + DEFAULT_TIP,
+    tipCents,
+    yourFeesCents: est.pooled.extras,
+    soloFeesCents: est.solo.extras,
+    savedCents: est.saved.extras,
+    taxSavedCents: est.saved.tax,
+    estTotalCents: est.pooled.total + tipCents,
     score: Math.round(score * 10) / 10,
     reasons,
     matched: true,
@@ -191,7 +189,7 @@ export function rankPools(pools: PoolState[], intent: Intent): Recommendation[] 
         } else score -= 14;
       }
 
-      // Budget: all-in = dish + pooled fees + default $1.50 tip.
+      // Budget: all-in = dish + sales tax + pooled fees + a standard 15% rider tip.
       const rec = toRec(pool, item.id, 0, []);
       const withinBudget = intent.budgetCents == null || rec.estTotalCents <= intent.budgetCents;
       if (intent.budgetCents != null) {
@@ -239,7 +237,7 @@ function narrate(best: Recommendation, intent: Intent, alts: Recommendation[]): 
   const why: string[] = [];
   if (intent.wantsSpicy && best.spice >= 2) why.push(`it brings real heat (${best.spice}/3)`);
   if (intent.budgetCents != null && !best.withinBudget) why.push(`nothing fits under ${money(intent.budgetCents)} right now — this is the closest at ${money(best.estTotalCents)} all-in`);
-  else if (intent.budgetCents != null) why.push(`it lands at ${money(best.estTotalCents)} all-in (dish + fees + a ${money(best.tipCents)} rider tip), under your ${money(intent.budgetCents)} budget`);
+  else if (intent.budgetCents != null) why.push(`it lands at ${money(best.estTotalCents)} all-in (dish + tax + fees + a ${money(best.tipCents)} rider tip), under your ${money(intent.budgetCents)} budget`);
   if (intent.dietary.length) why.push(`it's ${intent.dietary.join("/")}-friendly`);
   if (intent.wantsCheap) why.push(`it's one of the cheapest all-in options open right now`);
   if (intent.spot && best.pickupSpot === intent.spot) why.push(`the drop spot is exactly where you asked`);
@@ -247,7 +245,7 @@ function narrate(best: Recommendation, intent: Intent, alts: Recommendation[]): 
   if (!why.length) why.push(`it has the best mix of price and savings on campus right now`);
   parts.push(`Why: ${why.join("; ")}.`);
   parts.push(
-    `${best.memberCount} student${best.memberCount === 1 ? " is" : "s are"} already in and the pool closes in ${mins} min. Your fees would be ${money(best.yourFeesCents)} instead of ${money(best.soloFeesCents)} solo — you keep ${money(best.savedCents)}.`,
+    `${best.memberCount} student${best.memberCount === 1 ? " is" : "s are"} already in and the pool closes in ${mins} min. Fees and the tax on them would be ${money(best.yourFeesCents)} instead of ${money(best.soloFeesCents)} solo — you keep ${money(best.savedCents)}${best.taxSavedCents > 0 ? `, ${money(best.taxSavedCents)} of it tax` : ""}.`,
   );
   if (alts.length) parts.push(`Runner-up: ${alts[0].itemName} at ${alts[0].restaurant} (${money(alts[0].estTotalCents)} all-in).`);
   return parts.join(" ");
@@ -316,13 +314,13 @@ async function llmPick(provider: "anthropic" | "openai", query: string, pools: P
     pickupSpot: p.pickupSpot,
     minutesLeft: Math.round(p.secondsLeft / 60),
     studentsIn: p.memberCount,
-    estFeesIfYouJoin: money(p.estimate.yourFeesCents),
-    soloFees: money(p.estimate.soloFeesCents),
+    estFeesAndFeeTaxIfYouJoin: money(p.estimate.yourFeesCents),
+    soloFeesAndFeeTax: money(p.estimate.soloFeesCents),
     menu: p.menu.map((i) => ({ itemId: i.id, name: i.name, price: money(i.priceCents), spice: i.spice, tags: i.tags })),
   }));
   const system =
     "You are DropPool's campus food concierge. Pick the single best pool+dish for the student from the live pools provided. " +
-    "Budgets are all-in (dish + ~$1.50 pooled fees + $1.50 rider tip). Respond with ONLY compact JSON: " +
+    "Budgets are all-in (dish + sales tax + pooled fees + a standard 15% rider tip). Respond with ONLY compact JSON: " +
     '{"poolId": string, "itemId": string, "reply": string}. "reply" is 2-3 friendly sentences (max 70 words) explaining the deal. Never invent pools or items.';
   const text = await callLLM(provider, system, `Student request: ${query}\n\nLive pools:\n${JSON.stringify(catalog)}`);
   const json = text.match(/\{[\s\S]*\}/)?.[0];

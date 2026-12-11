@@ -8,6 +8,20 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+// A student account. Demo build: sign in by picking an account (no password).
+model User {
+  id        String   @id @default(cuid())
+  handle    String   @unique // url-safe, e.g. "maya.patel"
+  name      String
+  nameKey   String   @unique // lowercase name
+  major     String   @default("")
+  year      String   @default("") // Freshman / Sophomore / ...
+  residence String   @default("")
+  createdAt DateTime @default(now())
+
+  memberships Member[]
+}
+
 // A temporary, ephemeral food-pooling "room".
 // status: OPEN (30m join+buy window) -> DELIVERING (30m express delivery) -> DISSOLVED (archived, hidden from lobby)
 model Pool {
@@ -22,13 +36,15 @@ model Pool {
   status              String    @default("OPEN")
   maxMembers          Int       @default(10)
 
-  // Fee model (all money is stored in integer cents)
+  // Fee + tax model (all money is stored in integer cents)
   soloDeliveryFee     Int       // what a lone student pays in delivery fee
   soloServiceRateBp   Int       // solo service fee, basis points of subtotal (1500 = 15%)
   soloSmallOrderFee   Int       // solo small-order surcharge
   smallOrderThreshold Int       // surcharge applies under this subtotal
   groupDeliveryFee    Int       // ONE delivery fee for the whole pool, split across members
   pooledServiceRateBp Int       // pooled service fee, basis points of subtotal
+  taxRateBp           Int       @default(0)    // local sales tax, basis points (875 = 8.75%)
+  feesTaxable         Boolean   @default(true) // delivery/service fees are taxable in this jurisdiction
 
   createdAt           DateTime  @default(now())
   joinDeadline        DateTime
@@ -41,6 +57,7 @@ model Pool {
   members             Member[]
 
   @@index([status])
+  @@index([createdAt])
 }
 
 model MenuItem {
@@ -63,19 +80,16 @@ model Member {
   pool       Pool     @relation(fields: [poolId], references: [id], onDelete: Cascade)
   menuItemId String
   menuItem   MenuItem @relation(fields: [menuItemId], references: [id])
+  userId     String?
+  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
   name       String
   nameKey    String   // lowercase name, one seat per name per pool
-  tipCents   Int      // micro-tip: 100, 150 or 200
+  tipCents   Int      @default(0) // optional rider tip (stored in cents)
   viaAgent   Boolean  @default(false) // joined through a connected AI assistant
   joinedAt   DateTime @default(now())
 
   @@unique([poolId, nameKey])
+  @@unique([poolId, userId])
   @@index([poolId])
-}
-
-// Single-row table holding "earlier today" campus totals so the header pill looks alive.
-model CampusStat {
-  id             Int @id @default(1)
-  baseSavedCents Int @default(0)
-  baseTipCents   Int @default(0)
+  @@index([userId])
 }

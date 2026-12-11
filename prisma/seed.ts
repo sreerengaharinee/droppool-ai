@@ -4,7 +4,9 @@ import { seedDemo } from "../src/lib/seed-data";
 const prisma = new PrismaClient();
 
 seedDemo(prisma)
-  .then(({ pools, students }) => console.log(`🌱 Seeded ${pools} live campus pools with ${students} students already in.`))
+  .then(({ pools, students, users, history }) =>
+    console.log(`🌱 Seeded ${users} students, ${pools} live campus pools (${students} students in them) and ${history} past orders.`),
+  )
   .catch((e) => {
     console.error(e);
     process.exit(1);

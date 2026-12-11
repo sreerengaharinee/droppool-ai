@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useState } from "react";
-import { Bot, Clock, MapPin, RotateCcw, Sparkles, Truck, UtensilsCrossed } from "lucide-react";
+import { Bot, Clock, Landmark, MapPin, RotateCcw, Sparkles, Truck, UtensilsCrossed } from "lucide-react";
 import PoolCard from "@/components/PoolCard";
 import { api, pingRefresh, usePolling } from "@/lib/client";
 import { CUISINES, PICKUP_SPOTS } from "@/lib/catalog";
@@ -56,16 +56,16 @@ export default function Lobby() {
             <Sparkles size={13} className="text-mint" /> Food pools that dissolve after dinner
           </span>
           <h1 className="mt-4 text-3xl font-black leading-[1.05] tracking-tight text-white sm:text-5xl">
-            Split the fees.<br />
-            <span className="bg-gradient-to-r from-drop-400 to-mint bg-clip-text text-transparent">Spoil the rider.</span>
+            One delivery fee.<br />
+            <span className="bg-gradient-to-r from-drop-400 to-mint bg-clip-text text-transparent">Way less tax on it.</span>
           </h1>
           <p className="mt-4 max-w-xl text-base text-slate-300">
-            Join a neighborhood food pool near campus. Everyone orders together, picks up at <b className="text-white">one pin</b>, and tips just <b className="text-mint">$1–$2</b> — pooling into a generous <b className="text-mint">$8–$12</b> for the rider.
+            Join a food pool near campus. Everyone orders together and picks up at <b className="text-white">one pin</b>, so you split <b className="text-mint">one delivery fee</b> instead of paying your own — and pay <b className="text-mint">sales tax on a fraction of the fees</b>. Tipping the rider is optional.
           </p>
           <div className="mt-6 grid gap-3 text-sm sm:grid-cols-3">
             {[
               { i: Clock, t: "30 min to join & buy", d: "Strict timer. Miss it, miss it." },
-              { i: Truck, t: "30 min express drop", d: "One rider, one shared pin." },
+              { i: Landmark, t: "Fees + tax on fees, shrunk", d: "Tax on the food itself never changes." },
               { i: Bot, t: "Ask your AI", d: "Connect Claude or ChatGPT via MCP." },
             ].map(({ i: Icon, t, d }) => (
               <div key={t} className="flex items-start gap-3 rounded-2xl border border-white/10 bg-ink-900/50 p-3.5">
@@ -157,7 +157,7 @@ export default function Lobby() {
 
       <div className="flex justify-center">
         <button onClick={resetDemo} disabled={resetting} className="inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-medium text-slate-500 transition hover:bg-white/5 hover:text-slate-300 disabled:opacity-50">
-          <RotateCcw size={13} className={resetting ? "animate-spin" : ""} /> Reset demo data (re-seed the 5 campus pools)
+          <RotateCcw size={13} className={resetting ? "animate-spin" : ""} /> Reset demo data (re-seed students, 14 pools and order history)
         </button>
       </div>
     </div>

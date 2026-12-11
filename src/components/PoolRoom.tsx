@@ -4,23 +4,22 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowLeft, BadgeCheck, Bot, Check, CheckCircle2, ChevronRight, Copy, Flame, FlaskConical, HandCoins,
-  Loader2, MapPin, PartyPopper, ShoppingBag, Sparkles, Ticket, Truck, UserPlus, Users, Zap,
+  ArrowLeft, BadgeCheck, Bot, Check, CheckCircle2, ChevronRight, Copy, Flame, FlaskConical, Landmark,
+  Loader2, LogOut, MapPin, PartyPopper, ShoppingBag, Sparkles, Ticket, Truck, UserPlus, Users, Zap,
 } from "lucide-react";
-import { api, fmtClock, meKey, NAME_KEY, pingRefresh, store, usePolling, useSecondsUntil } from "@/lib/client";
-import { MICRO_TIPS, SOLO_TYPICAL_TIP, TIP_GOAL_RANGE, bpOf, money, newJoinerShare, soloFees } from "@/lib/pricing";
+import { api, fmtClock, meKey, NAME_KEY, pingRefresh, store, useMe, usePolling, useSecondsUntil } from "@/lib/client";
+import { DEFAULT_TIP_PCT, TIP_PRESETS, money, newJoinerShare, pooledFeeFor, soloFees, tipFor } from "@/lib/pricing";
 import type { MemberDTO, PoolState } from "@/lib/types";
 import { CountdownRing } from "./Countdown";
 import Crewmate from "./Crewmate";
-
-const tipLabel = (c: number) => `$${(c / 100).toFixed(c % 100 ? 2 : 0)}`;
 
 export default function PoolRoom({ idOrCode }: { idOrCode: string }) {
   const router = useRouter();
   const [pool, setPool] = useState<PoolState | null>(null);
   const [missing, setMissing] = useState<string | null>(null);
   const [meId, setMeId] = useState<string | null>(null);
-  const [busy, setBusy] = useState<null | "dispatch" | "dissolve" | "sim">(null);
+  const { me: user } = useMe();
+  const [busy, setBusy] = useState<null | "dispatch" | "dissolve" | "sim" | "leave">(null);
   const [actionErr, setActionErr] = useState("");
   const [dissolvedHere, setDissolvedHere] = useState(false);
   const [toast, setToast] = useState("");
@@ -45,7 +44,7 @@ export default function PoolRoom({ idOrCode }: { idOrCode: string }) {
     setTimeout(() => setToast(""), 2800);
   };
 
-  const me = pool?.members.find((m) => m.id === meId) ?? null;
+  const me = pool?.members.find((m) => (user && m.userId === user.id) || m.id === meId) ?? null;
 
   const advance = async (kind: "dispatch" | "dissolve") => {
     if (!pool) return;
@@ -63,17 +62,34 @@ export default function PoolRoom({ idOrCode }: { idOrCode: string }) {
     }
   };
 
+  const leave = async () => {
+    if (!pool || !me) return;
+    setBusy("leave");
+    setActionErr("");
+    try {
+      const { pool: p } = await api<{ pool: PoolState }>(`/api/pools/${pool.id}/leave`, { json: { memberId: me.id } });
+      setPool(p);
+      setMeId(null);
+      flash("Seat released. Everyone else's fees were recalculated.");
+      pingRefresh();
+    } catch (e) {
+      setActionErr(e instanceof Error ? e.message : "Couldn't release your seat");
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const simulate = async () => {
     if (!pool) return;
     setBusy("sim");
     setActionErr("");
-    const names = ["Ava", "Noah", "Liam", "Mia", "Eli", "Zoe", "Kai", "Ivy", "Leo", "Ruby", "Finn", "Nora"];
+    const names = ["Ava Thompson", "Eli Navarro", "Mia Castillo", "Kai Nakamura", "Ivy Brennan", "Leo Marchetti", "Ruby Okoye", "Finn Sorensen", "Nora Haddad", "Jude Alvarado", "Cleo Whitfield", "Rishi Nair"];
     const taken = new Set(pool.members.map((m) => m.name.toLowerCase()));
     const name = names.find((n) => !taken.has(n.toLowerCase())) ?? `Guest${pool.members.length + 1}`;
     const item = pool.menu[Math.floor(Math.random() * pool.menu.length)];
-    const tip = MICRO_TIPS[Math.floor(Math.random() * MICRO_TIPS.length)];
+    const tipPercent = TIP_PRESETS[Math.floor(Math.random() * TIP_PRESETS.length)];
     try {
-      await api(`/api/pools/${pool.id}/join`, { json: { name, menuItemId: item.id, tipCents: tip } });
+      await api(`/api/pools/${pool.id}/join`, { json: { name, menuItemId: item.id, tipPercent } });
       const { pool: p } = await api<{ pool: PoolState }>(`/api/pools/${pool.id}`);
       setPool(p);
       flash(`${name} just joined with ${item.name}`);
@@ -118,7 +134,7 @@ export default function PoolRoom({ idOrCode }: { idOrCode: string }) {
 
       <div className="grid gap-6 lg:grid-cols-3">
         <div className="space-y-6 lg:col-span-2">
-          <Crew pool={pool} meId={meId} />
+          <Crew pool={pool} meId={me?.id ?? meId} />
           <SplitPanel pool={pool} />
         </div>
         <div className="order-first space-y-6 lg:order-none">
@@ -135,7 +151,7 @@ export default function PoolRoom({ idOrCode }: { idOrCode: string }) {
               }}
             />
           )}
-          {pool.status === "OPEN" && me && <Receipt pool={pool} me={me} />}
+          {pool.status === "OPEN" && me && <Receipt pool={pool} me={me} onLeave={leave} leaving={busy === "leave"} />}
           {pool.status === "DELIVERING" && me && <Receipt pool={pool} me={me} />}
         </div>
       </div>
@@ -270,8 +286,8 @@ function Crew({ pool, meId }: { pool: PoolState; meId: string | null }) {
             <div className="mt-1 truncate text-sm font-bold text-white">{m.name}</div>
             <div className="mt-0.5 line-clamp-2 min-h-[2rem] text-xs leading-snug text-slate-400">{m.itemName}</div>
             <div className="mt-2 flex items-center justify-center gap-1.5 text-[11px]">
-              <span className="rounded-full bg-sun/15 px-2 py-0.5 font-bold text-sun">{tipLabel(m.tipCents)} tip</span>
-              <span className="tabular rounded-full bg-white/10 px-2 py-0.5 font-semibold text-slate-300">fees {money(m.pooledFeesCents)}</span>
+              <span className="tabular rounded-full bg-mint/15 px-2 py-0.5 font-bold text-mint">saves {money(m.savedCents)}</span>
+              <span className="tabular rounded-full bg-white/10 px-2 py-0.5 font-semibold text-slate-300">fees {money(m.feesCents)}</span>
             </div>
           </div>
         ))}
@@ -292,14 +308,13 @@ function Crew({ pool, meId }: { pool: PoolState; meId: string | null }) {
 
 function SplitPanel({ pool }: { pool: PoolState }) {
   const t = pool.totals;
-  const goalMax = TIP_GOAL_RANGE[1];
-  const tipPct = Math.min(100, (t.riderTipCents / goalMax) * 100);
-  const avg = pool.memberCount ? Math.round(t.pooledFeesCents / pool.memberCount) : 0;
+  const avg = pool.memberCount ? Math.round((t.pooledFeesCents + t.feeTaxCents) / pool.memberCount) : 0;
+  const taxPct = (pool.fees.taxRateBp / 100).toFixed(pool.fees.taxRateBp % 100 ? 3 : 2).replace(/0+$/, "").replace(/\.$/, "");
   return (
     <section className="card p-5">
       <h2 className="mb-4 flex items-center gap-2 text-lg font-bold text-white"><ShoppingBag size={18} className="text-drop-400" /> Group Cart &amp; Live Fee Split</h2>
       {pool.cart.length === 0 ? (
-        <p className="rounded-xl bg-white/[0.04] p-4 text-sm text-slate-400">Nobody has picked a dish yet. Be the first — fees shrink with every student who joins.</p>
+        <p className="rounded-xl bg-white/[0.04] p-4 text-sm text-slate-400">Nobody has picked a dish yet. Be the first — fees (and the tax on them) shrink with every student who joins.</p>
       ) : (
         <div className="space-y-5">
           <ul className="divide-y divide-white/5 rounded-xl border border-white/10 bg-ink-900/50">
@@ -316,30 +331,29 @@ function SplitPanel({ pool }: { pool: PoolState }) {
 
           <dl className="tabular space-y-2 text-sm">
             <Row k="Food subtotal" v={money(t.subtotalCents)} />
+            <Row k={`Sales tax on food (${taxPct}%) — same solo or pooled`} v={money(t.foodTaxCents)} muted />
             <Row k={`One group delivery fee (split ${pool.memberCount} ways)`} v={money(t.groupDeliveryFeeCents)} />
             <Row k="Pooled service fees" v={money(t.serviceFeesCents)} />
+            <Row k={pool.fees.feesTaxable ? "Tax on those fees" : "Tax on fees (fees aren't taxable here)"} v={money(t.feeTaxCents)} />
             <div className="my-1 border-t border-white/10" />
-            <Row k="Everyone's fees, pooled" v={money(t.pooledFeesCents)} strong />
-            <Row k="…if all ordered solo" v={money(t.soloFeesCents)} muted strike />
+            <Row k="Everyone's fees + tax on fees, pooled" v={money(t.pooledFeesCents + t.feeTaxCents)} strong />
+            <Row k="…if all ordered solo" v={money(t.soloFeesCents + t.soloFeeTaxCents)} muted strike />
             <div className="flex items-center justify-between rounded-xl bg-mint/10 px-3.5 py-2.5 text-mint">
               <span className="flex items-center gap-2 font-semibold"><Zap size={15} /> Students save together</span>
               <span className="text-lg font-black">{money(t.savedCents)}</span>
             </div>
-            {pool.memberCount > 0 && <p className="text-right text-xs text-slate-500">≈ {money(avg)} in fees per student</p>}
+            {pool.memberCount > 0 && <p className="text-right text-xs text-slate-500">≈ {money(avg)} in fees + fee tax per student</p>}
           </dl>
 
-          <div className="rounded-2xl border border-mint/30 bg-gradient-to-br from-mint/15 to-transparent p-4">
+          <div className="rounded-2xl border border-sun/30 bg-gradient-to-br from-sun/10 to-transparent p-4">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-mint"><HandCoins size={15} /> Pooled rider tip</div>
-                <div className="mt-1 tabular text-3xl font-black text-white">{money(t.riderTipCents)}</div>
+                <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-sun"><Landmark size={15} /> Tax you&apos;re not paying</div>
+                <div className="mt-1 tabular text-3xl font-black text-white">{money(t.taxSavedCents)}</div>
+                <div className="text-xs text-slate-400">on top of {money(t.feeSavedCents)} saved in fees</div>
               </div>
-              <p className="max-w-[11rem] text-right text-xs text-slate-300">Each student tips just <b className="text-white">$1–$2</b>. Together the rider gets a tip worth chasing.</p>
+              <p className="max-w-[12rem] text-right text-xs text-slate-300">Fewer delivery &amp; service fees means less tax charged on them. Tax on the food itself doesn&apos;t change.</p>
             </div>
-            <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-white/10">
-              <div className="h-full rounded-full bg-gradient-to-r from-mint to-sun transition-all duration-700" style={{ width: `${tipPct}%` }} />
-            </div>
-            <div className="mt-1.5 flex justify-between text-[11px] text-slate-400"><span>$0</span><span>Goal: {money(TIP_GOAL_RANGE[0])}–{money(TIP_GOAL_RANGE[1])}</span></div>
           </div>
         </div>
       )}
@@ -357,9 +371,10 @@ const Row = ({ k, v, strong, muted, strike }: { k: string; v: string; strong?: b
 /* ----------------------------- Join panel ----------------------------- */
 
 function JoinPanel({ pool, onJoined }: { pool: PoolState; onJoined: (m: MemberDTO, p: PoolState) => void }) {
+  const { me: user } = useMe();
   const [name, setName] = useState("");
   const [itemId, setItemId] = useState(pool.menu[0]?.id ?? "");
-  const [tip, setTip] = useState<number>(150);
+  const [tipPct, setTipPct] = useState<number>(DEFAULT_TIP_PCT);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const secondsLeft = useSecondsUntil(pool.joinDeadline, pool.serverNow);
@@ -372,12 +387,19 @@ function JoinPanel({ pool, onJoined }: { pool: PoolState; onJoined: (m: MemberDT
     const cfg = pool.fees;
     const solo = soloFees(cfg, item.priceCents);
     const share = newJoinerShare(cfg.groupDeliveryFee, pool.memberCount);
-    const service = bpOf(item.priceCents, cfg.pooledServiceRateBp);
-    const pooledFees = share + service;
-    const soloTotal = item.priceCents + solo.total + SOLO_TYPICAL_TIP;
-    const poolTotal = item.priceCents + pooledFees + tip;
-    return { solo, share, service, pooledFees, soloTotal, poolTotal, save: soloTotal - poolTotal, n: pool.memberCount + 1 };
-  }, [item, pool.fees, pool.memberCount, tip]);
+    const pooled = pooledFeeFor(cfg, item.priceCents, share);
+    const tip = tipFor(item.priceCents, tipPct);
+    return {
+      solo,
+      pooled,
+      tip,
+      soloTotal: solo.total + tip,
+      poolTotal: pooled.total + tip,
+      save: Math.max(0, solo.extras - pooled.extras),
+      taxSave: Math.max(0, solo.feeTax - pooled.feeTax),
+      n: pool.memberCount + 1,
+    };
+  }, [item, pool.fees, pool.memberCount, tipPct]);
 
   const full = pool.memberCount >= pool.maxMembers;
   const closed = secondsLeft === 0;
@@ -386,12 +408,14 @@ function JoinPanel({ pool, onJoined }: { pool: PoolState; onJoined: (m: MemberDT
     e.preventDefault();
     if (!item) return;
     const n = name.trim();
-    if (n.length < 2) return setErr("Enter your name (at least 2 characters).");
+    if (!user && n.length < 2) return setErr("Enter your name (at least 2 characters).");
     setBusy(true);
     setErr("");
     try {
-      const res = await api<{ pool: PoolState; member: MemberDTO }>(`/api/pools/${pool.id}/join`, { json: { name: n, menuItemId: item.id, tipCents: tip } });
-      store.set(NAME_KEY, n);
+      const res = await api<{ pool: PoolState; member: MemberDTO }>(`/api/pools/${pool.id}/join`, {
+        json: { ...(user ? {} : { name: n }), menuItemId: item.id, tipPercent: tipPct },
+      });
+      if (!user) store.set(NAME_KEY, n);
       onJoined(res.member, res.pool);
     } catch (e2) {
       setErr(e2 instanceof Error ? e2.message : "Couldn't join the pool");
@@ -408,10 +432,18 @@ function JoinPanel({ pool, onJoined }: { pool: PoolState; onJoined: (m: MemberDT
       </div>
 
       <div className="space-y-5 p-5">
-        <div>
-          <label className="label" htmlFor="name">Your name</label>
-          <input id="name" value={name} onChange={(e) => setName(e.target.value)} maxLength={24} placeholder="e.g. Sam" className="input" autoComplete="given-name" />
-        </div>
+        {user ? (
+          <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-ink-900/60 px-3 py-2.5 text-sm">
+            <Crewmate name={user.name} size={30} />
+            <span className="min-w-0"><span className="block text-[11px] uppercase tracking-wider text-slate-500">Ordering as</span><span className="block truncate font-semibold text-white">{user.name}</span></span>
+          </div>
+        ) : (
+          <div>
+            <label className="label" htmlFor="name">Your name</label>
+            <input id="name" value={name} onChange={(e) => setName(e.target.value)} maxLength={24} placeholder="e.g. Sam Rivera" className="input" autoComplete="name" />
+            <p className="mt-1 text-[11px] text-slate-500">Or pick a demo student from the account menu to keep an order history.</p>
+          </div>
+        )}
 
         <fieldset>
           <legend className="label">Dish</legend>
@@ -437,13 +469,13 @@ function JoinPanel({ pool, onJoined }: { pool: PoolState; onJoined: (m: MemberDT
         </fieldset>
 
         <fieldset>
-          <legend className="label">Rider micro-tip</legend>
-          <div className="grid grid-cols-3 gap-2">
-            {MICRO_TIPS.map((t) => (
-              <button type="button" key={t} onClick={() => setTip(t)} className={`rounded-xl border py-2.5 text-sm font-black transition ${tip === t ? "border-mint bg-mint/20 text-mint" : "border-white/10 bg-ink-900 text-slate-300 hover:border-white/30"}`}>{tipLabel(t)}</button>
+          <legend className="label">Rider tip <span className="font-normal normal-case text-slate-500">(optional)</span></legend>
+          <div className="grid grid-cols-4 gap-2">
+            {TIP_PRESETS.map((t) => (
+              <button type="button" key={t} onClick={() => setTipPct(t)} className={`rounded-xl border py-2.5 text-sm font-black transition ${tipPct === t ? "border-mint bg-mint/20 text-mint" : "border-white/10 bg-ink-900 text-slate-300 hover:border-white/30"}`}>{t === 0 ? "None" : `${t}%`}</button>
             ))}
           </div>
-          <p className="mt-1.5 text-xs text-slate-500">Everyone&apos;s micro-tips pool into one big tip for the rider.</p>
+          {cmp && <p className="mt-1.5 text-xs text-slate-500">{cmp.tip > 0 ? `${money(cmp.tip)} goes straight to the rider.` : "No tip. You can still tip in person at pickup."}</p>}
         </fieldset>
 
         {cmp && item && (
@@ -453,10 +485,12 @@ function JoinPanel({ pool, onJoined }: { pool: PoolState; onJoined: (m: MemberDT
             </div>
             <div className="tabular divide-y divide-white/5 text-xs">
               <Cmp k="Dish" a={money(item.priceCents)} b={money(item.priceCents)} />
-              <Cmp k="Delivery fee" a={money(cmp.solo.delivery)} b={money(cmp.share)} hint={`1 fee ÷ ${cmp.n}`} />
-              <Cmp k="Service fee" a={money(cmp.solo.service)} b={money(cmp.service)} />
-              <Cmp k="Small-order fee" a={money(cmp.solo.smallOrder)} b={money(0)} />
-              <Cmp k="Rider tip" a={money(SOLO_TYPICAL_TIP)} b={money(tip)} />
+              <Cmp k="Sales tax on dish" a={money(cmp.solo.foodTax)} b={money(cmp.pooled.foodTax)} hint="same either way" />
+              <Cmp k="Delivery fee" a={money(cmp.solo.delivery)} b={money(cmp.pooled.delivery)} hint={`1 fee ÷ ${cmp.n}`} />
+              <Cmp k="Service fee" a={money(cmp.solo.service)} b={money(cmp.pooled.service)} />
+              <Cmp k="Small-order fee" a={money(cmp.solo.smallOrder)} b={money(cmp.pooled.smallOrder)} />
+              <Cmp k="Tax on fees" a={money(cmp.solo.feeTax)} b={money(cmp.pooled.feeTax)} highlight />
+              <Cmp k="Rider tip" a={money(cmp.tip)} b={money(cmp.tip)} />
               <div className="grid grid-cols-[1fr_auto_auto] items-center bg-white/[0.04] px-3 py-2.5 text-sm font-black">
                 <span className="text-white">You pay</span>
                 <span className="w-20 text-right text-slate-500 line-through decoration-rose-400/70">{money(cmp.soloTotal)}</span>
@@ -464,11 +498,12 @@ function JoinPanel({ pool, onJoined }: { pool: PoolState; onJoined: (m: MemberDT
               </div>
             </div>
             <div className="flex items-center justify-between bg-mint/10 px-3 py-2.5 text-sm font-bold text-mint">
-              <span className="flex items-center gap-1.5"><Zap size={14} /> You save</span><span className="tabular">{money(Math.max(0, cmp.save))}</span>
+              <span className="flex items-center gap-1.5"><Zap size={14} /> You save</span>
+              <span className="tabular">{money(cmp.save)}{cmp.taxSave > 0 && <span className="ml-1.5 text-xs font-semibold text-mint/80">({money(cmp.taxSave)} of it tax)</span>}</span>
             </div>
           </div>
         )}
-        <p className="text-[11px] leading-snug text-slate-500">Priced for {cmp?.n ?? pool.memberCount + 1} students. Delivery fees keep shrinking as more students join.</p>
+        <p className="text-[11px] leading-snug text-slate-500">Priced for {cmp?.n ?? pool.memberCount + 1} students. Fees — and the tax on them — keep shrinking as more students join.</p>
 
         {err && <p role="alert" className="rounded-lg border border-rose-400/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-200">{err}</p>}
 
@@ -482,8 +517,8 @@ function JoinPanel({ pool, onJoined }: { pool: PoolState; onJoined: (m: MemberDT
   );
 }
 
-const Cmp = ({ k, a, b, hint }: { k: string; a: string; b: string; hint?: string }) => (
-  <div className="grid grid-cols-[1fr_auto_auto] items-center px-3 py-2 text-slate-300">
+const Cmp = ({ k, a, b, hint, highlight }: { k: string; a: string; b: string; hint?: string; highlight?: boolean }) => (
+  <div className={`grid grid-cols-[1fr_auto_auto] items-center px-3 py-2 ${highlight ? "bg-sun/10 text-sun" : "text-slate-300"}`}>
     <span>{k}{hint && <span className="ml-1.5 text-[10px] text-slate-500">({hint})</span>}</span>
     <span className="w-20 text-right text-slate-500">{a}</span>
     <span className="w-24 text-right font-semibold text-slate-100">{b}</span>
@@ -492,22 +527,30 @@ const Cmp = ({ k, a, b, hint }: { k: string; a: string; b: string; hint?: string
 
 /* ----------------------------- Receipt & pass ----------------------------- */
 
-function Receipt({ pool, me }: { pool: PoolState; me: MemberDTO }) {
+function Receipt({ pool, me, onLeave, leaving }: { pool: PoolState; me: MemberDTO; onLeave?: () => void; leaving?: boolean }) {
   return (
     <section className="card overflow-hidden border-mint/30">
       <div className="flex items-center gap-3 border-b border-white/10 bg-mint/10 px-5 py-4">
         <CheckCircle2 className="text-mint" size={22} />
         <div>
-          <h2 className="font-black text-white">You&apos;re in, {me.name}!</h2>
+          <h2 className="font-black text-white">You&apos;re in, {me.name.split(" ")[0]}!</h2>
           <p className="text-xs text-slate-300">{pool.status === "OPEN" ? "Your seat is locked. Fees keep dropping as friends join." : "Your order is on the way."}</p>
         </div>
       </div>
       <dl className="tabular space-y-2 p-5 text-sm">
         <Row k={me.itemName} v={money(me.itemCents)} />
-        <Row k="Your share of fees" v={money(me.pooledFeesCents)} />
-        <Row k="Rider micro-tip" v={money(me.tipCents)} />
+        <Row k="Sales tax on food" v={money(me.foodTaxCents)} />
+        <Row k="Your share of fees" v={money(me.feesCents)} />
+        <Row k="Tax on those fees" v={money(me.feeTaxCents)} />
+        <Row k="Rider tip" v={me.tipCents > 0 ? money(me.tipCents) : "—"} />
         <div className="border-t border-white/10 pt-2"><Row k="Total" v={money(me.totalCents)} strong /></div>
         <div className="flex items-center justify-between rounded-lg bg-mint/10 px-3 py-2 text-mint"><span className="font-semibold">Saved vs. solo</span><span className="font-black">{money(me.savedCents)}</span></div>
+        <div className="flex items-center justify-between rounded-lg bg-sun/10 px-3 py-2 text-sun"><span className="font-semibold">…of it tax</span><span className="font-black">{money(me.taxSavedCents)}</span></div>
+        {onLeave && (
+          <button type="button" onClick={onLeave} disabled={leaving} className="mt-1 flex w-full items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold text-slate-500 transition hover:bg-white/5 hover:text-rose-300 disabled:opacity-50">
+            {leaving ? <Loader2 size={13} className="animate-spin" /> : <LogOut size={13} />} Release my seat
+          </button>
+        )}
       </dl>
     </section>
   );
@@ -559,7 +602,7 @@ function DemoBar({ pool, busy, err, onDispatch, onDissolve, onSimulate }: { pool
         <div className="flex items-center gap-2 text-amber-300 lg:w-52 lg:shrink-0">
           <FlaskConical size={16} />
           <div className="leading-tight">
-            <div className="text-[11px] font-black uppercase tracking-[0.18em]">Hackathon demo controls</div>
+            <div className="text-[11px] font-black uppercase tracking-[0.18em]">Demo controls</div>
             <div className="hidden text-[10px] text-slate-500 sm:block">Skips the 30-min waits for live demos</div>
           </div>
         </div>
@@ -613,8 +656,8 @@ function Dissolved({ pool, autoReturn, onBack }: { pool: PoolState; autoReturn: 
 
         <div className="relative mt-6 grid grid-cols-3 gap-3">
           <Stat label="Students fed" value={String(pool.memberCount)} />
-          <Stat label="Saved on fees" value={money(pool.totals.savedCents)} tone="text-mint" />
-          <Stat label="Rider tip" value={money(pool.totals.riderTipCents)} tone="text-sun" />
+          <Stat label="Saved on fees & tax" value={money(pool.totals.savedCents)} tone="text-mint" />
+          <Stat label="…of it tax" value={money(pool.totals.taxSavedCents)} tone="text-sun" />
         </div>
 
         <button onClick={onBack} className="btn-primary relative mt-7 w-full py-3">

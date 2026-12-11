@@ -3,25 +3,32 @@ import { prisma } from "./db";
 import { ApiError } from "./errors";
 import { CATALOG, PICKUP_SPOTS, findCatalog } from "./catalog";
 import {
+  CAMPUS_TAX_BP,
+  DEFAULT_TIP_PCT,
   DELIVERY_WINDOW_MIN,
   JOIN_WINDOW_MIN,
-  MICRO_TIPS,
+  MAX_TIP_CENTS,
   estimateJoin,
   pooledFeeFor,
+  savingsBetween,
   soloFees,
   splitCents,
+  tipFor,
   type FeeConfig,
 } from "./pricing";
 import type { CampusStats, CartLine, MemberDTO, PoolState, PoolStatus, PoolTotals } from "./types";
 
 const MIN = 60_000;
+const DAY = 24 * 60 * MIN;
 /** An arrived-but-never-collected pool auto-dissolves this long after its ETA. */
 const AUTO_DISSOLVE_AFTER_ETA_MIN = 20;
+/** Campus stats cover this many days of orders. */
+export const STATS_WINDOW_DAYS = 7;
 
 const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 
-type PoolFull = Prisma.PoolGetPayload<{ include: { menu: true; members: { include: { menuItem: true } } } }>;
-const FULL = { menu: true, members: { include: { menuItem: true }, orderBy: { joinedAt: "asc" } } } as const;
+export type PoolFull = Prisma.PoolGetPayload<{ include: { menu: true; members: { include: { menuItem: true } } } }>;
+export const FULL = { menu: true, members: { include: { menuItem: true }, orderBy: { joinedAt: "asc" } } } as const;
 
 export const randomCode = (): string =>
   Array.from({ length: 6 }, () => CODE_ALPHABET[Math.floor(Math.random() * CODE_ALPHABET.length)]).join("");
@@ -36,7 +43,7 @@ async function uniquePickupCode(): Promise<string> {
   return String(1000 + Math.floor(Math.random() * 9000));
 }
 
-function feeConfig(p: PoolFull): FeeConfig {
+export function feeConfig(p: PoolFull): FeeConfig {
   return {
     soloDeliveryFee: p.soloDeliveryFee,
     soloServiceRateBp: p.soloServiceRateBp,
@@ -44,6 +51,8 @@ function feeConfig(p: PoolFull): FeeConfig {
     smallOrderThreshold: p.smallOrderThreshold,
     groupDeliveryFee: p.groupDeliveryFee,
     pooledServiceRateBp: p.pooledServiceRateBp,
+    taxRateBp: p.taxRateBp,
+    feesTaxable: p.feesTaxable,
   };
 }
 
@@ -77,7 +86,6 @@ export async function syncLifecycle(): Promise<void> {
         await prisma.pool.update({ where: { id: p.id }, data: { status: "DISSOLVED", dissolvedAt: now } });
       } else {
         await startDelivery(p.id, p.joinDeadline);
-        // If the join window closed long ago the delivery may already be over; handled below next tick.
       }
     } else if (p.status === "DELIVERING" && p.deliveryEta && now.getTime() >= p.deliveryEta.getTime() + AUTO_DISSOLVE_AFTER_ETA_MIN * MIN) {
       await prisma.pool.update({ where: { id: p.id }, data: { status: "DISSOLVED", dissolvedAt: now } });
@@ -94,21 +102,29 @@ export function buildMembers(p: PoolFull): MemberDTO[] {
   const n = p.members.length;
   const shares = splitCents(cfg.groupDeliveryFee, n);
   return p.members.map((m, i) => {
-    const solo = soloFees(cfg, m.menuItem.priceCents).total;
-    const pooled = pooledFeeFor(cfg, m.menuItem.priceCents, shares[i]).total;
+    const food = m.menuItem.priceCents;
+    const solo = soloFees(cfg, food);
+    const pooled = pooledFeeFor(cfg, food, shares[i]);
+    const saved = savingsBetween(solo, pooled);
     return {
       id: m.id,
+      userId: m.userId,
       name: m.name,
       itemId: m.menuItemId,
       itemName: m.menuItem.name,
-      itemCents: m.menuItem.priceCents,
+      itemCents: food,
+      foodTaxCents: pooled.foodTax,
+      feesCents: pooled.fees,
+      feeTaxCents: pooled.feeTax,
       tipCents: m.tipCents,
       viaAgent: m.viaAgent,
       joinedAt: m.joinedAt.toISOString(),
-      soloFeesCents: solo,
-      pooledFeesCents: pooled,
-      savedCents: Math.max(0, solo - pooled),
-      totalCents: m.menuItem.priceCents + pooled + m.tipCents,
+      soloFeesCents: solo.fees,
+      soloFeeTaxCents: solo.feeTax,
+      feeSavedCents: saved.fees,
+      taxSavedCents: saved.tax,
+      savedCents: saved.extras,
+      totalCents: pooled.total + m.tipCents,
     };
   });
 }
@@ -127,19 +143,24 @@ export function toState(p: PoolFull, now = new Date()): PoolState {
     cartMap.set(m.itemId, line);
   }
 
-  const subtotal = members.reduce((s, m) => s + m.itemCents, 0);
-  const pooledFees = members.reduce((s, m) => s + m.pooledFeesCents, 0);
-  const soloTotal = members.reduce((s, m) => s + m.soloFeesCents, 0);
-  const tips = members.reduce((s, m) => s + m.tipCents, 0);
+  const sum = (f: (m: MemberDTO) => number) => members.reduce((s, m) => s + f(m), 0);
+  const subtotal = sum((m) => m.itemCents);
+  const pooledFees = sum((m) => m.feesCents);
+  const groupFee = members.length ? cfg.groupDeliveryFee : 0;
   const totals: PoolTotals = {
     subtotalCents: subtotal,
-    groupDeliveryFeeCents: members.length ? cfg.groupDeliveryFee : 0,
-    serviceFeesCents: pooledFees - (members.length ? cfg.groupDeliveryFee : 0),
+    groupDeliveryFeeCents: groupFee,
+    serviceFeesCents: pooledFees - groupFee,
     pooledFeesCents: pooledFees,
-    soloFeesCents: soloTotal,
-    savedCents: members.reduce((s, m) => s + m.savedCents, 0),
-    riderTipCents: tips,
-    grandTotalCents: subtotal + pooledFees + tips,
+    soloFeesCents: sum((m) => m.soloFeesCents),
+    foodTaxCents: sum((m) => m.foodTaxCents),
+    feeTaxCents: sum((m) => m.feeTaxCents),
+    soloFeeTaxCents: sum((m) => m.soloFeeTaxCents),
+    feeSavedCents: sum((m) => m.feeSavedCents),
+    taxSavedCents: sum((m) => m.taxSavedCents),
+    savedCents: sum((m) => m.savedCents),
+    riderTipCents: sum((m) => m.tipCents),
+    grandTotalCents: sum((m) => m.totalCents),
   };
 
   // What would a NEW joiner pay? Use the group's average dish (or the menu's average) as the basis.
@@ -181,7 +202,13 @@ export function toState(p: PoolFull, now = new Date()): PoolState {
     members,
     cart: [...cartMap.values()],
     totals,
-    estimate: { basisItemCents: basis, yourFeesCents: est.pooled, soloFeesCents: est.solo, savedCents: est.saved },
+    estimate: {
+      basisItemCents: basis,
+      yourFeesCents: est.pooled.extras,
+      soloFeesCents: est.solo.extras,
+      taxSavedCents: est.saved.tax,
+      savedCents: est.saved.extras,
+    },
   };
 }
 
@@ -189,7 +216,7 @@ export function toState(p: PoolFull, now = new Date()): PoolState {
 /* Queries                                                             */
 /* ------------------------------------------------------------------ */
 
-async function findPool(idOrCode: string): Promise<PoolFull> {
+export async function findPool(idOrCode: string): Promise<PoolFull> {
   const key = idOrCode.trim();
   const pool = await prisma.pool.findFirst({
     where: { OR: [{ id: key }, { code: key.toUpperCase() }] },
@@ -217,28 +244,34 @@ export async function getPoolState(idOrCode: string): Promise<PoolState> {
   return toState(await findPool(idOrCode));
 }
 
+/** Campus-wide totals over the last STATS_WINDOW_DAYS days, computed from real orders. */
 export async function getStats(): Promise<CampusStats> {
   await syncLifecycle();
-  const [pools, base] = await Promise.all([
-    prisma.pool.findMany({ include: FULL }),
-    prisma.campusStat.findUnique({ where: { id: 1 } }),
-  ]);
-  let saved = base?.baseSavedCents ?? 0;
-  let tips = base?.baseTipCents ?? 0;
-  let active = 0;
-  let students = 0;
-  let dissolved = 0;
+  const since = new Date(Date.now() - STATS_WINDOW_DAYS * DAY);
+  const pools = await prisma.pool.findMany({ where: { createdAt: { gte: since } }, include: FULL });
+  const stats: CampusStats = {
+    windowDays: STATS_WINDOW_DAYS,
+    savedCents: 0,
+    taxSavedCents: 0,
+    feeSavedCents: 0,
+    orders: 0,
+    activePools: 0,
+    studentsInPools: 0,
+    poolsDissolved: 0,
+  };
   for (const p of pools) {
     const s = toState(p);
-    saved += s.totals.savedCents;
-    tips += s.totals.riderTipCents;
-    if (p.status === "DISSOLVED") dissolved++;
+    stats.savedCents += s.totals.savedCents;
+    stats.taxSavedCents += s.totals.taxSavedCents;
+    stats.feeSavedCents += s.totals.feeSavedCents;
+    stats.orders += s.memberCount;
+    if (p.status === "DISSOLVED") stats.poolsDissolved++;
     else {
-      active++;
-      students += s.memberCount;
+      stats.activePools++;
+      stats.studentsInPools += s.memberCount;
     }
   }
-  return { savedCents: saved, riderTipCents: tips, activePools: active, studentsInPools: students, poolsDissolved: dissolved };
+  return stats;
 }
 
 /* ------------------------------------------------------------------ */
@@ -289,6 +322,8 @@ export async function createPool(input: CreatePoolInput): Promise<PoolState> {
       smallOrderThreshold: 1800,
       groupDeliveryFee: 449,
       pooledServiceRateBp: 300,
+      taxRateBp: CAMPUS_TAX_BP,
+      feesTaxable: true,
     };
   } else {
     throw new ApiError(400, "BAD_RESTAURANT", `Pass restaurantKey (${CATALOG.map((c) => c.key).join(", ")}) or a custom restaurant + menu.`);
@@ -316,12 +351,29 @@ export async function createPool(input: CreatePoolInput): Promise<PoolState> {
 }
 
 export interface JoinInput {
-  name: string;
+  name?: string;
+  userId?: string | null; // signed-in student: name comes from their account
   menuItemId?: string;
   itemName?: string;
-  tip?: number; // dollars: 1, 1.5, 2
-  tipCents?: number;
+  tipPercent?: number; // 0-30, percent of the food subtotal (default 15)
+  tipCents?: number; // exact cents (0-$25); wins over tipPercent
+  tip?: number; // legacy: dollars
   viaAgent?: boolean;
+}
+
+function resolveTip(input: JoinInput, itemCents: number): number {
+  let cents: number;
+  if (input.tipCents !== undefined && input.tipCents !== null) cents = Math.round(Number(input.tipCents));
+  else if (input.tip !== undefined && input.tip !== null) cents = Math.round(Number(input.tip) * 100);
+  else {
+    const pct = input.tipPercent === undefined || input.tipPercent === null ? DEFAULT_TIP_PCT : Number(input.tipPercent);
+    if (!Number.isFinite(pct) || pct < 0 || pct > 30) throw new ApiError(400, "BAD_TIP", "Tip must be between 0% and 30% of the food total.");
+    cents = tipFor(itemCents, pct);
+  }
+  if (!Number.isFinite(cents) || cents < 0 || cents > MAX_TIP_CENTS) {
+    throw new ApiError(400, "BAD_TIP", `Tip must be between $0 and $${MAX_TIP_CENTS / 100}.`);
+  }
+  return cents;
 }
 
 export async function joinPool(idOrCode: string, input: JoinInput): Promise<{ pool: PoolState; member: MemberDTO }> {
@@ -331,13 +383,21 @@ export async function joinPool(idOrCode: string, input: JoinInput): Promise<{ po
   if (pool.status !== "OPEN" || pool.joinDeadline.getTime() <= Date.now()) {
     throw new ApiError(409, "POOL_CLOSED", pool.status === "DISSOLVED" ? "This pool has already dissolved." : "The 30-minute join window has closed for this pool.");
   }
-  if (pool.members.length >= pool.maxMembers) throw new ApiError(409, "POOL_FULL", "This pool is full — start a new one or join another.");
 
-  const name = String(input.name ?? "").trim().replace(/\s+/g, " ").slice(0, 24);
-  if (name.length < 2) throw new ApiError(400, "BAD_NAME", "Enter your name (at least 2 characters).");
+  let userId: string | null = null;
+  let name: string;
+  if (input.userId) {
+    const user = await prisma.user.findUnique({ where: { id: input.userId } });
+    if (!user) throw new ApiError(401, "BAD_SESSION", "Your session is no longer valid. Sign in again.");
+    userId = user.id;
+    name = user.name;
+  } else {
+    name = String(input.name ?? "").trim().replace(/\s+/g, " ").slice(0, 24);
+    if (name.length < 2) throw new ApiError(400, "BAD_NAME", "Enter your name (at least 2 characters).");
+  }
   const nameKey = name.toLowerCase();
-  if (pool.members.some((m) => m.nameKey === nameKey)) {
-    throw new ApiError(409, "NAME_TAKEN", `Someone named "${name}" is already in this pool. Use a different name.`);
+  if (pool.members.some((m) => m.nameKey === nameKey || (userId && m.userId === userId))) {
+    throw new ApiError(409, "NAME_TAKEN", userId ? "You're already in this pool." : `Someone named "${name}" is already in this pool. Use a different name.`);
   }
 
   const item =
@@ -345,16 +405,19 @@ export async function joinPool(idOrCode: string, input: JoinInput): Promise<{ po
     (input.itemName ? pool.menu.find((i) => i.name.toLowerCase() === String(input.itemName).trim().toLowerCase()) : undefined);
   if (!item) throw new ApiError(400, "BAD_ITEM", "Pick a dish from this pool's menu (menuItemId or itemName).");
 
-  const tipCents = Number.isFinite(input.tipCents) ? Math.round(input.tipCents as number) : Math.round(Number(input.tip ?? 1.5) * 100);
-  if (!(MICRO_TIPS as readonly number[]).includes(tipCents)) {
-    throw new ApiError(400, "BAD_TIP", "Micro-tip must be $1, $1.50 or $2.");
-  }
+  const tipCents = resolveTip(input, item.priceCents);
 
   try {
-    await prisma.member.create({
-      data: { poolId: pool.id, menuItemId: item.id, name, nameKey, tipCents, viaAgent: !!input.viaAgent },
+    // Re-check capacity inside the transaction so two simultaneous joins can't overfill the pool.
+    await prisma.$transaction(async (tx) => {
+      const count = await tx.member.count({ where: { poolId: pool.id } });
+      if (count >= pool.maxMembers) throw new ApiError(409, "POOL_FULL", "This pool is full — start a new one or join another.");
+      await tx.member.create({
+        data: { poolId: pool.id, menuItemId: item.id, userId, name, nameKey, tipCents, viaAgent: !!input.viaAgent },
+      });
     });
   } catch (e) {
+    if (e instanceof ApiError) throw e;
     if (e instanceof Error && /Unique constraint/i.test(e.message)) {
       throw new ApiError(409, "NAME_TAKEN", `Someone named "${name}" is already in this pool.`);
     }
@@ -364,6 +427,17 @@ export async function joinPool(idOrCode: string, input: JoinInput): Promise<{ po
   const state = toState(await findPool(pool.id));
   const member = state.members.find((m) => m.name.toLowerCase() === nameKey)!;
   return { pool: state, member };
+}
+
+/** Give up a seat while the pool is still OPEN. Everyone else's fees are recalculated. */
+export async function leavePool(idOrCode: string, who: { memberId?: string | null; userId?: string | null }): Promise<PoolState> {
+  await syncLifecycle();
+  const pool = await findPool(idOrCode);
+  if (pool.status !== "OPEN") throw new ApiError(409, "POOL_LOCKED", "This pool has already closed — seats can't be released after dispatch.");
+  const seat = pool.members.find((m) => (who.userId && m.userId === who.userId) || (who.memberId && m.id === who.memberId));
+  if (!seat) throw new ApiError(404, "NOT_A_MEMBER", "You don't have a seat in this pool.");
+  await prisma.member.delete({ where: { id: seat.id } });
+  return toState(await findPool(pool.id));
 }
 
 export async function advancePool(idOrCode: string, to?: PoolStatus): Promise<PoolState> {

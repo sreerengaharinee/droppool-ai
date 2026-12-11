@@ -13,17 +13,23 @@ export interface MenuItemDTO {
 
 export interface MemberDTO {
   id: string;
+  userId: string | null;
   name: string;
   itemId: string;
   itemName: string;
   itemCents: number;
-  tipCents: number;
+  foodTaxCents: number; // sales tax on the food (same solo or pooled)
+  feesCents: number; // delivery + service, pooled
+  feeTaxCents: number; // tax charged on those fees
+  tipCents: number; // optional rider tip
   viaAgent: boolean;
   joinedAt: string;
-  soloFeesCents: number; // what they'd pay ordering alone
-  pooledFeesCents: number; // what they pay in the pool
-  savedCents: number;
-  totalCents: number; // item + pooled fees + tip
+  soloFeesCents: number; // what the fees would be ordering alone
+  soloFeeTaxCents: number; // tax on those solo fees
+  feeSavedCents: number;
+  taxSavedCents: number; // tax-on-fees avoided by pooling
+  savedCents: number; // feeSaved + taxSaved
+  totalCents: number; // food + all tax + fees + tip
 }
 
 export interface CartLine {
@@ -39,17 +45,23 @@ export interface PoolTotals {
   subtotalCents: number;
   groupDeliveryFeeCents: number;
   serviceFeesCents: number;
-  pooledFeesCents: number;
-  soloFeesCents: number;
-  savedCents: number;
+  pooledFeesCents: number; // all members' fees, pooled
+  soloFeesCents: number; // all members' fees if everyone ordered solo
+  foodTaxCents: number;
+  feeTaxCents: number; // tax on the pooled fees
+  soloFeeTaxCents: number; // tax on the solo fees
+  feeSavedCents: number;
+  taxSavedCents: number;
+  savedCents: number; // feeSaved + taxSaved
   riderTipCents: number;
   grandTotalCents: number;
 }
 
 export interface JoinEstimate {
   basisItemCents: number;
-  yourFeesCents: number;
-  soloFeesCents: number;
+  yourFeesCents: number; // fees + tax on fees if you join
+  soloFeesCents: number; // fees + tax on fees ordering alone
+  taxSavedCents: number;
   savedCents: number;
 }
 
@@ -83,9 +95,59 @@ export interface PoolState {
 }
 
 export interface CampusStats {
-  savedCents: number;
-  riderTipCents: number;
+  windowDays: number;
+  savedCents: number; // fees + tax on fees saved by pooling in the window
+  taxSavedCents: number; // the tax-on-fees part of savedCents
+  feeSavedCents: number;
+  orders: number;
   activePools: number;
   studentsInPools: number;
   poolsDissolved: number;
+}
+
+export interface UserDTO {
+  id: string;
+  handle: string;
+  name: string;
+  major: string;
+  year: string;
+  residence: string;
+}
+
+export interface OrderHistoryItem {
+  memberId: string;
+  poolId: string;
+  code: string;
+  restaurant: string;
+  emoji: string;
+  accent: string;
+  pickupSpot: string;
+  status: PoolStatus;
+  joinedAt: string;
+  itemName: string;
+  itemCents: number;
+  taxCents: number; // total sales tax on the order
+  feesCents: number;
+  tipCents: number;
+  totalCents: number;
+  feeSavedCents: number;
+  taxSavedCents: number;
+  savedCents: number;
+  poolSize: number;
+}
+
+export interface LifetimeStats {
+  orders: number;
+  spentCents: number;
+  savedCents: number;
+  taxSavedCents: number;
+  feeSavedCents: number;
+  favoriteCuisine: string | null;
+}
+
+export interface UserProfile {
+  user: UserDTO;
+  lifetime: LifetimeStats;
+  orders: OrderHistoryItem[];
+  activePoolId: string | null;
 }

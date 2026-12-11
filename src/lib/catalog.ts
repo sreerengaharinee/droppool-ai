@@ -1,4 +1,5 @@
 // Static catalog used by the seed script AND by "Start a Pool". Money in cents.
+import { CAMPUS_TAX_BP } from "./pricing";
 
 export const PICKUP_SPOTS = [
   { name: "Main Library Steps", emoji: "📚", hint: "Grand stone steps, east side by the lion statues" },
@@ -17,6 +18,15 @@ export interface CatalogItem {
   tags: string[];
 }
 
+interface BaseFees {
+  soloDeliveryFee: number;
+  soloServiceRateBp: number;
+  soloSmallOrderFee: number;
+  smallOrderThreshold: number;
+  groupDeliveryFee: number;
+  pooledServiceRateBp: number;
+}
+
 export interface CatalogRestaurant {
   key: string;
   restaurant: string;
@@ -24,20 +34,18 @@ export interface CatalogRestaurant {
   emoji: string;
   accent: string;
   blurb: string;
-  fees: {
-    soloDeliveryFee: number;
-    soloServiceRateBp: number;
-    soloSmallOrderFee: number;
-    smallOrderThreshold: number;
-    groupDeliveryFee: number;
-    pooledServiceRateBp: number;
-  };
+  fees: BaseFees & { taxRateBp: number; feesTaxable: boolean };
   menu: CatalogItem[];
 }
 
-export const CUISINES = ["Chinese", "Halal", "Pizza", "Thai", "Healthy", "Mexican", "Korean"] as const;
+export const CUISINES = [
+  "Chinese", "Halal", "Pizza", "Thai", "Healthy", "Mexican", "Korean",
+  "Indian", "Japanese", "Burgers", "Vietnamese", "Mediterranean",
+] as const;
 
-export const CATALOG: CatalogRestaurant[] = [
+type RawRestaurant = Omit<CatalogRestaurant, "fees"> & { fees: BaseFees };
+
+const RAW_CATALOG: RawRestaurant[] = [
   {
     key: "xian",
     restaurant: "Xi'an Famous Foods",
@@ -152,7 +160,97 @@ export const CATALOG: CatalogRestaurant[] = [
       { name: "Kimchi Fried Rice", description: "Wok-tossed with bacon and a fried egg", priceCents: 1295, spice: 2, tags: ["rice", "spicy", "korean"] },
     ],
   },
+  {
+    key: "curryleaf",
+    restaurant: "Curry Leaf Kitchen",
+    cuisine: "Indian",
+    emoji: "🍛",
+    accent: "#f59e0b",
+    blurb: "Slow-simmered curries, fresh naan and thalis built for sharing.",
+    fees: { soloDeliveryFee: 399, soloServiceRateBp: 1500, soloSmallOrderFee: 250, smallOrderThreshold: 1800, groupDeliveryFee: 449, pooledServiceRateBp: 300 },
+    menu: [
+      { name: "Butter Chicken with Basmati", description: "Creamy tomato-fenugreek sauce, tandoori chicken, basmati rice", priceCents: 1595, spice: 1, tags: ["curry", "chicken", "rice", "indian"] },
+      { name: "Chana Masala Thali", description: "Chickpea curry, dal, rice, raita, papad", priceCents: 1395, spice: 2, tags: ["curry", "vegetarian", "vegan", "rice", "indian", "thali"] },
+      { name: "Lamb Vindaloo", description: "Goan-style fiery lamb curry with potatoes", priceCents: 1795, spice: 3, tags: ["curry", "lamb", "spicy", "indian"] },
+      { name: "Paneer Tikka Wrap", description: "Charred paneer, mint chutney, pickled onions in roomali roti", priceCents: 1095, spice: 1, tags: ["wrap", "sandwich", "vegetarian", "paneer", "indian"] },
+      { name: "Garlic Naan (2)", description: "Blistered in the tandoor, brushed with garlic butter", priceCents: 495, spice: 0, tags: ["sides", "bread", "vegetarian", "indian"] },
+      { name: "Mango Lassi", description: "Thick yogurt drink with Alphonso mango", priceCents: 550, spice: 0, tags: ["drink", "sweet", "vegetarian"] },
+    ],
+  },
+  {
+    key: "sushi",
+    restaurant: "Sushi Nakama",
+    cuisine: "Japanese",
+    emoji: "🍣",
+    accent: "#38bdf8",
+    blurb: "Hand-rolled maki, chirashi bowls and crispy katsu made to order.",
+    fees: { soloDeliveryFee: 449, soloServiceRateBp: 1500, soloSmallOrderFee: 300, smallOrderThreshold: 2000, groupDeliveryFee: 499, pooledServiceRateBp: 300 },
+    menu: [
+      { name: "Salmon Avocado Roll (8pc)", description: "Fresh salmon, ripe avocado, sesame", priceCents: 1050, spice: 0, tags: ["sushi", "salmon", "roll", "japanese"] },
+      { name: "Spicy Tuna Roll (8pc)", description: "Chopped tuna, sriracha mayo, cucumber crunch", priceCents: 1150, spice: 2, tags: ["sushi", "tuna", "spicy", "roll", "japanese"] },
+      { name: "Chicken Katsu Curry Bowl", description: "Panko chicken cutlet, Japanese curry, short-grain rice", priceCents: 1495, spice: 1, tags: ["rice", "chicken", "curry", "bowl", "japanese"] },
+      { name: "Veggie Chirashi Bowl", description: "Pickled veg, avocado, tamago, nori over sushi rice", priceCents: 1395, spice: 0, tags: ["bowl", "rice", "vegetarian", "japanese"] },
+      { name: "Gyoza (6)", description: "Pan-fried pork dumplings with ponzu", priceCents: 795, spice: 0, tags: ["dumplings", "pork", "appetizer", "japanese"] },
+      { name: "Miso Soup", description: "Dashi, silken tofu, wakame, scallion", priceCents: 350, spice: 0, tags: ["soup", "vegetarian", "japanese"] },
+    ],
+  },
+  {
+    key: "smash",
+    restaurant: "Smash Shack",
+    cuisine: "Burgers",
+    emoji: "🍔",
+    accent: "#ef4444",
+    blurb: "Griddle-smashed burgers with crispy lacy edges and a toasted potato bun.",
+    fees: { soloDeliveryFee: 349, soloServiceRateBp: 1500, soloSmallOrderFee: 250, smallOrderThreshold: 1600, groupDeliveryFee: 399, pooledServiceRateBp: 300 },
+    menu: [
+      { name: "Classic Smash Burger", description: "Two smashed patties, American cheese, pickles, house sauce", priceCents: 995, spice: 0, tags: ["burger", "beef", "cheese"] },
+      { name: "Jalapeño Heat Burger", description: "Pepper jack, pickled jalapeños, chipotle mayo", priceCents: 1095, spice: 2, tags: ["burger", "beef", "spicy", "cheese"] },
+      { name: "Crispy Chicken Sandwich", description: "Buttermilk-fried thigh, slaw, hot honey", priceCents: 1095, spice: 1, tags: ["sandwich", "chicken", "burger"] },
+      { name: "Black Bean Veggie Burger", description: "Smoky black bean patty, avocado, lime crema", priceCents: 1050, spice: 1, tags: ["burger", "vegetarian"] },
+      { name: "Shack Fries", description: "Skin-on fries with sea salt", priceCents: 450, spice: 0, tags: ["sides", "vegan", "vegetarian"] },
+      { name: "Vanilla Shake", description: "Thick hand-spun vanilla bean shake", priceCents: 650, spice: 0, tags: ["dessert", "sweet", "drink", "vegetarian"] },
+    ],
+  },
+  {
+    key: "saigon",
+    restaurant: "Saigon Corner",
+    cuisine: "Vietnamese",
+    emoji: "🍲",
+    accent: "#22c55e",
+    blurb: "Slow-simmered pho, crunchy banh mi and fresh summer rolls.",
+    fees: { soloDeliveryFee: 399, soloServiceRateBp: 1500, soloSmallOrderFee: 200, smallOrderThreshold: 1700, groupDeliveryFee: 449, pooledServiceRateBp: 300 },
+    menu: [
+      { name: "Pho Tai (Rare Beef Pho)", description: "Star-anise beef broth, rice noodles, rare steak, herbs", priceCents: 1350, spice: 1, tags: ["noodles", "soup", "beef", "vietnamese"] },
+      { name: "Chicken Pho", description: "Clean ginger-scented chicken broth, rice noodles", priceCents: 1250, spice: 0, tags: ["noodles", "soup", "chicken", "vietnamese"] },
+      { name: "Lemongrass Pork Banh Mi", description: "Grilled pork, pickled daikon, cilantro, jalapeño", priceCents: 995, spice: 2, tags: ["sandwich", "pork", "spicy", "vietnamese"] },
+      { name: "Tofu Vermicelli Bowl", description: "Lemongrass tofu, rice vermicelli, herbs, nuoc cham", priceCents: 1250, spice: 0, tags: ["noodles", "bowl", "vegetarian", "vegan", "vietnamese"] },
+      { name: "Fresh Summer Rolls (2)", description: "Shrimp, herbs and vermicelli with peanut dip", priceCents: 695, spice: 0, tags: ["appetizer", "shrimp", "peanut", "vietnamese"] },
+    ],
+  },
+  {
+    key: "olivefig",
+    restaurant: "Olive & Fig",
+    cuisine: "Mediterranean",
+    emoji: "🫒",
+    accent: "#a3e635",
+    blurb: "Warm pita, charred kebabs and bright mezze from the wood-fired oven.",
+    fees: { soloDeliveryFee: 399, soloServiceRateBp: 1500, soloSmallOrderFee: 200, smallOrderThreshold: 1700, groupDeliveryFee: 449, pooledServiceRateBp: 300 },
+    menu: [
+      { name: "Chicken Shawarma Plate", description: "Spiced chicken, saffron rice, garlic sauce, pickles", priceCents: 1495, spice: 1, tags: ["chicken", "rice", "platter", "mediterranean"] },
+      { name: "Lamb Kofta Pita", description: "Grilled lamb kofta, tahini, tomato, sumac onions", priceCents: 1195, spice: 1, tags: ["lamb", "sandwich", "pita", "mediterranean"] },
+      { name: "Falafel Grain Bowl", description: "Crispy falafel, farro, cucumber, hummus, lemon", priceCents: 1295, spice: 0, tags: ["bowl", "falafel", "vegetarian", "vegan", "healthy", "mediterranean"] },
+      { name: "Hummus & Warm Pita", description: "Silky hummus, olive oil, za'atar, warm pita", priceCents: 795, spice: 0, tags: ["appetizer", "vegetarian", "vegan", "mediterranean"] },
+      { name: "Greek Salad", description: "Tomato, cucumber, olives, feta, oregano vinaigrette", priceCents: 1095, spice: 0, tags: ["salad", "vegetarian", "healthy", "mediterranean"] },
+      { name: "Baklava Duo", description: "Pistachio and walnut baklava", priceCents: 495, spice: 0, tags: ["dessert", "sweet", "vegetarian"] },
+    ],
+  },
 ];
+
+/** Every restaurant is taxed at the campus-area rate, and fees are taxable there. */
+export const CATALOG: CatalogRestaurant[] = RAW_CATALOG.map((r) => ({
+  ...r,
+  fees: { ...r.fees, taxRateBp: CAMPUS_TAX_BP, feesTaxable: true },
+}));
 
 export function findCatalog(key: string): CatalogRestaurant | undefined {
   return CATALOG.find((c) => c.key === key || c.restaurant.toLowerCase() === key.toLowerCase());
