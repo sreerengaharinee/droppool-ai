@@ -340,7 +340,7 @@ export async function askConcierge(rawQuery: string): Promise<ConciergeResult> {
   const open = pools.filter((p) => p.status === "OPEN");
   const steps = [
     `Understood your request → ${describeIntent(intent)}`,
-    `Scanned ${pools.length} live pools in SQLite (${open.length} still open to join)`,
+    `Scanned ${pools.length} live pools in the database (${open.length} still open to join)`,
   ];
 
   let ranked = rankPools(pools, intent);

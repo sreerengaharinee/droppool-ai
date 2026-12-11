@@ -5,7 +5,7 @@ import { clearedSessionCookie } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
-// POST /api/demo/reset — wipes the local SQLite file and re-seeds students, 14 live pools and a week of history.
+// POST /api/demo/reset — wipes the database and re-seeds students, 14 live pools and a week of history.
 // Disabled in production unless ALLOW_DEMO_RESET=1.
 export async function POST() {
   try {

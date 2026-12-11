@@ -1,10 +1,10 @@
-// DropPool — local SQLite schema. No cloud services required.
+// DropPool — Postgres schema (local Postgres in dev, Neon on Vercel).
 generator client {
   provider = "prisma-client-js"
 }
 
 datasource db {
-  provider = "sqlite"
+  provider = "postgresql"
   url      = env("DATABASE_URL")
 }
 

@@ -5,7 +5,7 @@
 **Food pools that dissolve after dinner.**
 AI-connected campus group ordering — one pickup pin, one shared delivery fee, less tax on fees.
 
-`Next.js 15` · `TypeScript` · `Tailwind` · `Prisma + SQLite` · `MCP-ready` · **zero cloud keys**
+`Next.js 15` · `TypeScript` · `Tailwind` · `Prisma + Postgres` · `MCP-ready` · **no API keys needed**
 
 </div>
 
@@ -44,32 +44,44 @@ And because every pool is exposed through an **MCP manifest + a real MCP endpoin
 | **Ephemeral lifecycle** | `OPEN → DELIVERING → DISSOLVED`. Timers advance automatically, and the **Demo controls** bar jumps through them in seconds. |
 | **AI concierge** | Natural-language search that works **100% offline** (built-in intent / budget / location / savings matcher). It upgrades to Claude or ChatGPT automatically if a key is in `.env`. |
 | **MCP ready** | `GET /api/mcp-manifest` describes the tools, and `POST /api/mcp` is a working (minimal, stateless) JSON-RPC MCP server. |
-| **Zero setup cost** | SQLite file database. No Docker, no cloud, no API keys. |
+| **Cheap to run** | One Postgres database (local, or Neon's free tier on Vercel). No API keys needed. |
 
 ## Tech stack
 
 - **Next.js 15** (App Router) + **React 19** + **TypeScript**
 - **Tailwind CSS 3** + **Lucide React** icons
-- **Prisma 6** ORM on a local **SQLite** file (`prisma/dev.db`)
+- **Prisma 6** ORM on **Postgres** (local server in dev, Neon on Vercel)
 - **tsx** for the seed script
 - Optional: `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` for an LLM-backed concierge
 
 ## 3-step setup
 
 ```bash
-# 1. Install (also generates the Prisma client)
-npm install
+# 0. Start a local Postgres (skip if you already have one, or paste a Neon connection string into .env)
+docker run -d --name droppool-db -p 5432:5432 -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=droppool postgres:16
 
-# 2. Create the SQLite database and seed 60 students, 14 live pools and a week of order history
+# 1. Install (also generates the Prisma client) and create your .env
+npm install
+cp .env.example .env
+
+# 2. Create the tables and seed 60 students, 14 live pools and a week of order history
 npm run setup
 
 # 3. Run it
 npm run dev        # → http://localhost:3000
 ```
 
-`.env` is already provided for local use (`DATABASE_URL="file:./dev.db"`). Pools run on real 30-minute timers, so if they expire while you're polishing your demo, click **Reset demo data** at the bottom of the lobby (or run `npm run db:reset`) to get fresh timers.
+`.env.example` points `DATABASE_URL` at that local Postgres. Pools run on real 30-minute timers, so if they expire while you're polishing your demo, click **Reset demo data** at the bottom of the lobby (or run `npm run db:reset`) to get fresh timers.
 
-> **Upgrading from an older checkout?** The schema gained `User`, tax columns and member `userId`. Run `npm run db:reset` once to rebuild your local `prisma/dev.db` (it wipes local demo data only).
+> **Upgrading from an older checkout?** The database moved from SQLite to Postgres and the schema gained `User`, tax columns and member `userId`. Point `DATABASE_URL` at a Postgres database (the old `prisma/dev.db` is no longer used) and run `npm run setup`. `setup` skips seeding if the database already has data; `npm run db:reset` wipes it and re-seeds.
+
+## Deploy to Vercel
+
+1. Import the repo in Vercel (already done if you connected GitHub).
+2. **Storage → Create Database → Neon**, and connect it to the project. This sets `DATABASE_URL` for you.
+3. Set `SESSION_SECRET` to a long random string (Project → Settings → Environment Variables).
+4. Create the tables and seed once, from your machine, with the production `DATABASE_URL` (`vercel env pull .env.production.local`, then `DATABASE_URL=… npm run setup`).
+5. Optional: set `ALLOW_DEMO_RESET=1` so the lobby's **Reset demo data** button works in production. Seeded pools run on real 30-minute timers, so a deployed demo empties out unless someone resets it. That endpoint wipes the database for anyone who calls it, so only enable it on a demo-only deployment.
 
 ### Seeded demo data
 
@@ -149,19 +161,19 @@ DropPool = food + tax(food) + [ONE group delivery fee ÷ students + 3% service] 
 
 - `OPEN` pools stop accepting joins when the 30-minute timer ends, and then auto-dispatch (or dissolve if empty).
 - `DELIVERING` pools show a 30-minute arrival countdown and a unique 4-digit pickup pass. An uncollected pool auto-dissolves 20 minutes after arrival.
-- `DISSOLVED` pools are archived in SQLite (so campus totals stay honest) but hidden from the lobby.
+- `DISSOLVED` pools are archived in the database (so campus totals stay honest) but hidden from the lobby.
 
 ## Project layout
 
 ```
-prisma/schema.prisma    SQLite models: User, Pool, MenuItem, Member
+prisma/schema.prisma    Postgres models: User, Pool, MenuItem, Member
 prisma/seed.ts          Seeds students, live pools and history (logic in src/lib/seed-data.ts)
 src/lib/demo-users.ts   The demo students (edit the first row to make it you)
 src/lib/pricing.ts      Pure fee + tax math shared by server + client
 src/lib/pools.ts        Lifecycle, fee splitting, join/leave/advance, campus stats
 src/lib/session.ts      Signed-cookie demo sessions
 src/lib/users.ts        Profiles, order history, lifetime savings
-tests/                  node:test suites (pricing + backend on a throwaway DB)
+tests/                  node:test suites (pricing + backend in a throwaway Postgres schema)
 src/lib/concierge.ts    Offline matcher + optional Claude/OpenAI upgrade
 src/lib/mcp.ts          MCP manifest + JSON-RPC handler
 src/app/api/**          Route handlers
@@ -178,7 +190,7 @@ src/app/me              "My orders & savings" page
 | `npm run setup` | Push the schema (and generate the client), then seed |
 | `npm run dev` / `build` / `start` | Standard Next.js |
 | `npm run db:reset` | Wipe and re-seed the database (also use it after pulling a schema change) |
-| `npm test` | Pricing + backend tests, run against a throwaway SQLite file |
+| `npm test` | Pricing + backend tests, run in a throwaway Postgres schema (`TEST_DATABASE_URL`, default `postgresql://postgres:postgres@localhost:5432/droppool_test`) |
 | `npm run lint` | Type-check (`tsc --noEmit`) |
 
 ## Optional: real LLM concierge

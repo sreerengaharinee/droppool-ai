@@ -12,7 +12,10 @@ next-env.d.ts
 .env.local
 .env.*.local
 
-# local SQLite databases
+# Vercel project link
+.vercel
+
+# local SQLite databases (legacy)
 *.db
 *.db-journal
 

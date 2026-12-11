@@ -1,4 +1,4 @@
-import "./_db";
+import { TEST_SCHEMA } from "./_db";
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { prisma } from "../src/lib/db";
@@ -20,6 +20,7 @@ describe("backend", () => {
     you = await findUser("sreerenga.harinee");
   });
   after(async () => {
+    await prisma.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${TEST_SCHEMA}" CASCADE`);
     await prisma.$disconnect();
   });
 
