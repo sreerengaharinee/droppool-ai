@@ -5,7 +5,7 @@
   "description": "AI-connected campus food pooling. 30-minute pools, one pickup pin, tiny tips, big rider payout.",
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "node scripts/prepare-db.mjs && next build",
     "start": "next start",
     "lint": "tsc --noEmit",
     "db:push": "prisma db push --skip-generate",
